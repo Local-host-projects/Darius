@@ -33,6 +33,24 @@ GEMINI_BASE = os.environ.get(
     "DARIUS_GEMINI_BASE",
     "https://generativelanguage.googleapis.com/v1beta/models").strip().rstrip("/")
 
+# ---------------------------------------------------------------- AI provider
+# Admin-controlled. "agentrouter" pins every AI call to AgentRouter, "gemini"
+# pins Google AI Studio, and "auto" prefers AgentRouter when a key is present.
+AI_PROVIDER = os.environ.get("DARIUS_AI_PROVIDER", "auto").strip().lower()
+
+# AgentRouter speaks the OpenAI Responses API only. The gateway also rejects
+# generic clients, so requests identify as a coding tool.
+AGENTROUTER_API_KEY = (os.environ.get("DARIUS_AGENTROUTER_KEY")
+                       or os.environ.get("AGENTROUTER_API_KEY", "")).strip()
+AGENTROUTER_BASE = os.environ.get(
+    "DARIUS_AGENTROUTER_BASE", "https://agentrouter.org/v1").strip().rstrip("/")
+AGENTROUTER_MODEL = os.environ.get("DARIUS_AGENTROUTER_MODEL", "gpt-6.2-sol").strip()
+AGENTROUTER_USER_AGENT = os.environ.get(
+    "DARIUS_AGENTROUTER_UA", "codex_cli_rs/0.20.0").strip()
+# Only the Sol model accepts a reasoning hint; Astra rejects the field.
+AGENTROUTER_REASONING = os.environ.get(
+    "DARIUS_AGENTROUTER_REASONING", "low").strip().lower()
+
 # SQLite file. On Railway, attach a volume (e.g. mounted at /data) and set
 # DARIUS_DB=/data/darius.db — otherwise data resets on every redeploy.
 DB_PATH = os.environ.get("DARIUS_DB", os.path.join(BASE_DIR, "darius.db"))

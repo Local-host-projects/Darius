@@ -1,8 +1,9 @@
-"""AI layer — every call goes to Gemini (Google AI Studio) REST API.
+"""AI layer — one interface over AgentRouter and Gemini.
 
-Key resolution: the user's own key (set in Settings) → the server key
-(DARIUS_SERVER_AI_KEY). With neither, ops raise AIUnavailable and the affected
-features pause with a clear message.
+The administrator picks the provider with DARIUS_AI_PROVIDER ("agentrouter",
+"gemini", or "auto"). AgentRouter is the managed default; Gemini remains
+available as a bring-your-own-key fallback. When no provider is usable, calls
+raise AIUnavailable and the affected feature pauses with a clear message.
 """
 import json
 import re
@@ -14,6 +15,22 @@ import config
 
 class AIUnavailable(Exception):
     pass
+
+
+# ---------------------------------------------------------------- provider selection
+
+def active_provider() -> str:
+    """The provider the administrator has pinned, or the best available one."""
+    mode = (config.AI_PROVIDER or "auto").strip().lower()
+    if mode in ("agentrouter", "gemini"):
+        return mode
+    return "agentrouter" if config.AGENTROUTER_API_KEY else "gemini"
+
+
+def active_model(user: dict | None = None) -> str:
+    if active_provider() == "agentrouter":
+        return config.AGENTROUTER_MODEL
+    return resolve_model(user)
 
 
 # ---------------------------------------------------------------- key resolution
@@ -63,8 +80,8 @@ def _extract_json(text: str):
     raise AIUnavailable("AI returned unparseable output")
 
 
-def generate(key: str, model: str, system: str, user: str, temp: float = 0.7,
-             json_mode: bool = True) -> str:
+def gemini_generate(key: str, model: str, system: str, user: str, temp: float = 0.7,
+                    json_mode: bool = True) -> str:
     payload = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
@@ -108,28 +125,122 @@ def generate(key: str, model: str, system: str, user: str, temp: float = 0.7,
         raise AIUnavailable("Gemini returned an empty response")
 
 
+def agentrouter_generate(key: str, model: str, system: str, user: str,
+                         json_mode: bool = True) -> str:
+    """One call to AgentRouter's OpenAI Responses endpoint.
+
+    The GPT-6.2 models reject `temperature`, so it is never sent. Sol accepts a
+    reasoning-effort hint; Astra does not, so the hint is model-gated.
+    """
+    payload = {
+        "model": model,
+        "instructions": system,
+        "input": user,
+        "max_output_tokens": 4096,
+    }
+    if json_mode:
+        payload["text"] = {"format": {"type": "json_object"}}
+    if "sol" in model and config.AGENTROUTER_REASONING:
+        payload["reasoning"] = {"effort": config.AGENTROUTER_REASONING}
+    try:
+        r = httpx.post(
+            f"{config.AGENTROUTER_BASE}/responses",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "User-Agent": config.AGENTROUTER_USER_AGENT,
+            },
+            json=payload,
+            timeout=120,
+        )
+    except httpx.HTTPError as e:
+        raise AIUnavailable(f"AgentRouter unreachable: {e.__class__.__name__}")
+    if r.status_code >= 400:
+        try:
+            detail = str((r.json().get("error") or {}).get("message") or "").strip()
+        except (ValueError, AttributeError):
+            detail = ""
+        if r.status_code == 401:
+            raise AIUnavailable("AgentRouter rejected the request (401) — check the "
+                                "admin key and client headers")
+        if r.status_code == 429:
+            raise AIUnavailable("AgentRouter rate limit hit (429) — try again shortly")
+        raise AIUnavailable(detail or f"AgentRouter error {r.status_code}")
+    try:
+        data = r.json()
+    except ValueError:
+        raise AIUnavailable("AgentRouter returned an unreadable response")
+    text = "".join(
+        c.get("text", "")
+        for item in data.get("output", [])
+        if item.get("type") == "message"
+        for c in item.get("content", [])
+        if c.get("type") == "output_text"
+    ).strip()
+    if not text:
+        if data.get("status") == "incomplete":
+            raise AIUnavailable("AgentRouter response was cut off — try again")
+        raise AIUnavailable("AgentRouter returned an empty response")
+    return text
+
+
 def generate_json(key, model, system, user, temp=0.7):
-    return _extract_json(generate(key, model, system, user, temp, json_mode=True))
+    return _extract_json(gemini_generate(key, model, system, user, temp, json_mode=True))
 
 
 class Ctx:
-    """Resolved AI context: whose Gemini key and model a call runs on."""
+    """Resolved AI context: the admin's provider, key and model for a call."""
 
     def __init__(self, user: dict | None):
-        self.key = resolve_key(user)
-        self.model = resolve_model(user)
-        if not self.key:
-            raise AIUnavailable(
-                "No Gemini key configured — set DARIUS_SERVER_AI_KEY on the server, "
-                "or add your own Google AI Studio key in Settings.")
+        self.provider = active_provider()
+        if self.provider == "agentrouter":
+            self.key = config.AGENTROUTER_API_KEY or None
+            self.model = config.AGENTROUTER_MODEL
+            if not self.key:
+                raise AIUnavailable(
+                    "AgentRouter is the configured provider but no key is set — "
+                    "add DARIUS_AGENTROUTER_KEY on the server.")
+        else:
+            self.key = resolve_key(user)
+            self.model = resolve_model(user)
+            if not self.key:
+                raise AIUnavailable(
+                    "No Gemini key configured — set DARIUS_SERVER_AI_KEY on the server, "
+                    "or add your own Google AI Studio key in Settings.")
 
     def json(self, system: str, user: str, temp: float = 0.7):
+        if self.provider == "agentrouter":
+            return _extract_json(agentrouter_generate(
+                self.key, self.model, system, user, json_mode=True))
         return generate_json(self.key, self.model, system, user, temp)
 
 
-def test_key(key: str, model: str) -> bool:
-    return generate(key, model, "You are a health check.", "Reply with the single word OK",
-                    temp=0.0, json_mode=False).strip().upper().startswith("OK")
+def test_active(user: dict | None, key: str | None = None,
+                model: str | None = None) -> dict:
+    """Ping the provider that will actually serve calls, without saving anything."""
+    provider = active_provider()
+    if provider == "agentrouter":
+        k = config.AGENTROUTER_API_KEY
+        if not k:
+            raise AIUnavailable("AgentRouter is selected but DARIUS_AGENTROUTER_KEY is missing")
+        m = config.AGENTROUTER_MODEL
+        reply = agentrouter_generate(
+            k, m, "You are a health check.", "Reply with the single word OK",
+            json_mode=False)
+        return {"ok": reply.strip().upper().startswith("OK"), "provider": provider,
+                "model": m, "source": "AgentRouter (managed by admin)",
+                "reply": reply[:120]}
+    k = (key or "").strip() or resolve_key(user)
+    m = (model or "").strip() or resolve_model(user)
+    if not k:
+        raise AIUnavailable("No Gemini key configured (add yours in Settings)")
+    reply = gemini_generate(k, m, "You are a health check.",
+                            "Reply with the single word OK", temp=0.0, json_mode=False)
+    used_user_key = bool((key or "").strip()
+                         or ((user or {}).get("gemini_key") or "").strip())
+    return {"ok": reply.strip().upper().startswith("OK"), "provider": provider,
+            "model": m, "source": "your Gemini key" if used_user_key else "server key",
+            "reply": reply[:120]}
 
 
 # ---------------------------------------------------------------- shared helpers

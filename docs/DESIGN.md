@@ -23,7 +23,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F3. Autonomous interviewing
 - **What:** respondents open the link and get a 1:1 conversation. The agent asks one thing at a time, naturally, like a person doing a semi-structured interview — flexible with order, follows tangents, circles back.
 - **Why:** this is the outward "net". Quality of conversation = completion rate.
-- **How:** `POST /api/public/message` → one Gemini call returns strict JSON `{reply, updates, done, note}` — the reply plus any schema fields extracted so far. Required-field tracking decides wrap-up. Respondents resume their own thread via a session token in `localStorage`.
+- **How:** `POST /api/public/message` → one AI call returns strict JSON `{reply, updates, done, note}` — the reply plus any schema fields extracted so far. Required-field tracking decides wrap-up. Respondents resume their own thread via a session token in `localStorage`.
 
 ### F4. Structuring / extraction (chat → database)
 - **What:** every respondent message gets parsed into schema-shaped values immediately; the result is a record — "a database full of information" built from thousands of casual chats.
@@ -33,7 +33,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F5. The intelligent spreadsheet (computed logic)
 - **What:** schema behaves like a spreadsheet with programmable columns: qualitative conditional logic, e.g. *"hot if urgency is high AND budget ≥ ₦100k; cold if just browsing"* → a computed field with values `hot|warm|cold`.
 - **Why:** classification at the top of the funnel is what makes zooming possible.
-- **How:** Setup tab has a **Logic editor** (computed columns: label, options, NL rule). `POST /api/agents/{id}/recompute` evaluates rules for all records in batched Gemini calls; results stored in `records.computed_json`, shown as sticker chips in the table. Operators can also hand-edit any cell.
+- **How:** Setup tab has a **Logic editor** (computed columns: label, options, NL rule). `POST /api/agents/{id}/recompute` evaluates rules for all records in batched AI calls; results stored in `records.computed_json`, shown as sticker chips in the table. Operators can also hand-edit any cell.
 
 ### F6. Natural-language query — the semantic zoom
 - **What:** the operator asks the whole database anything: *"show me urgent leads who mentioned budget"* → matching rows highlight, the rest dim. Zoom levels: **all → segment → one person**.
@@ -58,7 +58,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F10. Raw vs refined sends
 - **What:** the same compose action can send **raw** (identical text to everyone in the segment) or **refined** (AI rewrites per recipient, personalised to their context).
 - **Why:** one person writes once; a thousand people each feel personally addressed.
-- **How:** compose `mode: raw | refined`; refined runs a batched Gemini call producing one personalised variant per recipient. Every send logged in **Broadcasts**.
+- **How:** compose `mode: raw | refined`; refined runs a batched AI call producing one personalised variant per recipient. Every send logged in **Broadcasts**.
 
 ### F11. Delegated mass response
 - **What:** instead of writing the message, the operator gives an instruction — *"everyone asking about pricing, tell them my session fee is ₦50k"* — and the AI drafts an appropriate personalised reply per person from their own conversation context.
@@ -83,9 +83,9 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 - **Why:** profiling people covertly is an NDPA-2023 and judges-panel liability; disclosure is both ethical and trust-building.
 - **How:** public chat renders a disclosure chip; system prompt mandates the disclosure line when enabled.
 
-### F16. Bring-your-own AI key / server key
-- **What:** each user pastes their **Gemini API key from Google AI Studio** in Settings; otherwise the server key (env `DARIUS_SERVER_AI_KEY`, Google AI Studio) is used. Model selectable (default `gemini-2.5-flash`, free tier).
-- **How:** `GET/PUT /api/settings`; key resolution per call: *user key → server key → none* (with a clear "no key" state — AI features pause with an explicit 503, there are no mock/demo fallbacks).
+### F16. Admin-managed AI provider / bring-your-own Gemini (optional)
+- **What:** the workspace administrator pins the provider with `DARIUS_AI_PROVIDER` — `agentrouter` (default and recommended, using the managed `DARIUS_AGENTROUTER_KEY`), `gemini`, or `auto`. In Gemini mode each user may paste a **Gemini API key from Google AI Studio** in Settings; otherwise the server key (`DARIUS_SERVER_AI_KEY`) is used.
+- **How:** `GET/PUT /api/settings`; when AgentRouter is pinned, per-user key/model writes are ignored and Settings shows a managed provider card. Gemini resolution per call: *user key → server key → none* (with a clear "no key" state — AI features pause with an explicit 503, there are no mock/demo fallbacks).
 
 ### F17. PWA
 - **What:** installable on phone/desktop; app shell cached, works offline for browsing the last-seen UI; API always live-networked.
@@ -120,7 +120,7 @@ open /c/{slug} → disclosure chip ("AI assistant for {owner}…")
   → respondent returns via same device → resumes exact thread → replies → loop
 ```
 
-### AI call inventory (all Gemini, one entry point in `ai.py`)
+### AI call inventory (all through one provider dispatch in `ai.py`)
 | # | Call | Trigger | Output (strict JSON) |
 |---|------|---------|----------------------|
 | 1 | schema draft | create agent / re-draft | fields + persona + opening |

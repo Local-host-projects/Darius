@@ -341,19 +341,45 @@ function createModal() {
 async function settingsView() {
   try { await ensureMe(); } catch { setToken(null); return nav('/login'); }
   const s = await api('/api/settings');
+  const managed = s.provider === 'agentrouter';
+  const providerName = managed ? 'AgentRouter' : 'Gemini';
+  const ok = (label) => `<span class="inline-ok">${icon('check')} ${label}</span>`;
+  const muted = (label) => `<span class="inline-muted">${label}</span>`;
   app.innerHTML = appShell(`
     <main class="page settings-page">
       ${pageHead({
         eyebrow: 'Workspace',
         title: 'Settings',
-        sub: 'Connect Gemini and choose the model that powers every interview, extraction, query, and reply.',
+        sub: managed
+          ? 'AI is managed by the administrator. AgentRouter powers every interview, extraction, query, and reply.'
+          : 'Connect Gemini and choose the model that powers every interview, extraction, query, and reply.',
       })}
       <div class="settings-grid">
         <section class="card settings-card">
           <div class="card-head">
-            <div><p class="eyebrow">AI provider</p><h2 class="display">Gemini</h2></div>
-            <span class="chip cream">${icon('key')} ${s.has_user_key ? 'Your key' : s.server_key_active ? 'Server key' : 'No key'}</span>
+            <div><p class="eyebrow">AI provider</p><h2 class="display">${providerName}</h2></div>
+            <span class="chip cream">${icon(managed ? 'sparkle' : 'key')} ${managed ? 'Managed by admin' : (s.has_user_key ? 'Your key' : s.server_key_active ? 'Server key' : 'No key')}</span>
           </div>
+          ${managed ? `
+          <p class="card-lede">Every interview, extraction, spreadsheet query, and composed reply runs on AgentRouter. The administrator sets the key and model for the whole workspace, so there is nothing to connect here.</p>
+          <div class="field">
+            <label>Active model</label>
+            <div class="managed-model">
+              <code>${esc(s.model)}</code>
+              <span class="chip blue">${icon('check')} Ready</span>
+            </div>
+            <span class="field-hint">Managed on the server. The administrator can switch between gpt-6.2-sol and gpt-6.2-astra.</span>
+          </div>
+          <div class="managed-facts">
+            <div><span>Provider</span><b>AgentRouter</b></div>
+            <div><span>API</span><b>OpenAI Responses</b></div>
+            <div><span>Reasoning</span><b>${esc(s.reasoning ? `${s.reasoning} effort` : 'Server-managed')}</b></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="testKey">${icon('play')} Test connection</button>
+          </div>
+          <div class="test-result is-hidden" id="testOut" role="status" aria-live="polite"></div>
+          ` : `
           <p class="card-lede">Interviewing, extraction, spreadsheet queries, and composed replies all run on Gemini. A key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> is free to create.</p>
           <div class="field">
             <label for="keyIn">API key</label>
@@ -373,64 +399,73 @@ async function settingsView() {
             <button class="btn btn-ghost" id="testKey">${icon('play')} Test connection</button>
           </div>
           <div class="test-result is-hidden" id="testOut" role="status" aria-live="polite"></div>
+          `}
         </section>
         <aside class="stack">
           <section class="card">
-            <div class="card-head"><div><p class="eyebrow">Status</p><h2 class="display">Key health</h2></div></div>
+            <div class="card-head"><div><p class="eyebrow">Status</p><h2 class="display">${managed ? 'Provider health' : 'Key health'}</h2></div></div>
             <dl class="status-list">
-              <div><dt>Your Gemini key</dt><dd>${s.has_user_key ? '<span class="inline-ok">' + icon('check') + ' Set</span>' : '<span class="inline-muted">Not set</span>'}</dd></div>
-              <div><dt>Server fallback</dt><dd>${s.server_key_active ? '<span class="inline-ok">' + icon('check') + ' Active</span>' : '<span class="inline-muted">Unavailable</span>'}</dd></div>
+              <div><dt>Provider</dt><dd><span class="chip blue">${providerName}</span></dd></div>
+              <div><dt>Active model</dt><dd><code class="model-code">${esc(s.model)}</code></dd></div>
+              <div><dt>${managed ? 'Provider key' : 'Your Gemini key'}</dt><dd>${managed ? (s.server_key_active ? ok('Active') : muted('Missing')) : (s.has_user_key ? ok('Set') : muted('Not set'))}</dd></div>
+              ${managed ? '' : `<div><dt>Server fallback</dt><dd>${s.server_key_active ? ok('Active') : muted('Unavailable')}</dd></div>`}
               <div><dt>Currently using</dt><dd><span class="chip blue">${esc(s.will_use)}</span></dd></div>
             </dl>
-            <div class="notice">${icon('shield')}<p>Keys are stored server-side and never sent to respondents. If neither key is available, AI features pause with a clear message instead of inventing data.</p></div>
+            <div class="notice">${icon('shield')}<p>${managed ? 'The provider key stays server-side and is never exposed to respondents. If AgentRouter is unavailable, AI features pause with a clear message instead of inventing data.' : 'Keys are stored server-side and never sent to respondents. If neither key is available, AI features pause with a clear message instead of inventing data.'}</p></div>
           </section>
           <section class="card quiet-card">
-            <p class="eyebrow">Need help?</p>
-            <h2 class="display small-display">Free-tier limits</h2>
-            <p class="muted small">Gemini free-tier quotas reset daily. If you hit a 429, wait a moment or switch to the Flash Lite model.</p>
-            <a class="text-link" href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Read the quota guide ${icon('arrowUpRight')}</a>
+            <p class="eyebrow">${managed ? 'Managed centrally' : 'Need help?'}</p>
+            <h2 class="display small-display">${managed ? 'Set by the administrator' : 'Free-tier limits'}</h2>
+            <p class="muted small">${managed ? 'Provider, key and model come from the server environment. Ask the workspace administrator to rotate the key or switch models.' : 'Gemini free-tier quotas reset daily. If you hit a 429, wait a moment or switch to the Flash Lite model.'}</p>
+            ${managed ? '' : `<a class="text-link" href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Read the quota guide ${icon('arrowUpRight')}</a>`}
           </section>
         </aside>
       </div>
     </main>`, { active: 'settings', user: me.user });
 
   wireShell();
-  const keyEl = document.getElementById('keyIn');
-  document.getElementById('toggleKey').onclick = () => {
-    const showing = keyEl.type === 'text';
-    keyEl.type = showing ? 'password' : 'text';
-    document.getElementById('toggleKey').innerHTML = icon(showing ? 'eye' : 'eyeOff');
-    document.getElementById('toggleKey').setAttribute('aria-label', showing ? 'Show API key' : 'Hide API key');
-  };
-  document.getElementById('saveKey').onclick = async () => {
-    const btn = document.getElementById('saveKey');
-    const key = keyEl.value.trim();
-    const body = { model: document.getElementById('modelIn').value };
-    if (key) body.gemini_key = key;
-    btn.disabled = true;
-    btn.innerHTML = `${spinner('Saving settings')} Saving…`;
-    try {
-      await api('/api/settings', { method: 'PUT', body });
-      toast('Settings saved');
-      settingsView();
-    } catch (err) {
-      toast(err.message, false);
-      btn.disabled = false;
-      btn.innerHTML = `${icon('check')} Save changes`;
-    }
-  };
+  if (!managed) {
+    const keyEl = document.getElementById('keyIn');
+    document.getElementById('toggleKey').onclick = () => {
+      const showing = keyEl.type === 'text';
+      keyEl.type = showing ? 'password' : 'text';
+      document.getElementById('toggleKey').innerHTML = icon(showing ? 'eye' : 'eyeOff');
+      document.getElementById('toggleKey').setAttribute('aria-label', showing ? 'Show API key' : 'Hide API key');
+    };
+    document.getElementById('saveKey').onclick = async () => {
+      const btn = document.getElementById('saveKey');
+      const key = keyEl.value.trim();
+      const body = { model: document.getElementById('modelIn').value };
+      if (key) body.gemini_key = key;
+      btn.disabled = true;
+      btn.innerHTML = `${spinner('Saving settings')} Saving…`;
+      try {
+        await api('/api/settings', { method: 'PUT', body });
+        toast('Settings saved');
+        settingsView();
+      } catch (err) {
+        toast(err.message, false);
+        btn.disabled = false;
+        btn.innerHTML = `${icon('check')} Save changes`;
+      }
+    };
+  }
   document.getElementById('testKey').onclick = async () => {
     const out = document.getElementById('testOut');
     const btn = document.getElementById('testKey');
     out.className = 'test-result is-pending';
-    out.innerHTML = `${spinner('Testing connection')} Testing Gemini connection…`;
+    out.innerHTML = `${spinner('Testing connection')} Testing ${providerName} connection…`;
     btn.disabled = true;
+    const body = managed ? {} : {
+      gemini_key: document.getElementById('keyIn').value.trim(),
+      model: document.getElementById('modelIn').value,
+    };
     try {
-      const r = await api('/api/settings/test', { method: 'POST', body: { gemini_key: keyEl.value.trim(), model: document.getElementById('modelIn').value } });
+      const r = await api('/api/settings/test', { method: 'POST', body });
       out.className = 'test-result ' + (r.ok ? 'is-ok' : 'is-bad');
       out.innerHTML = r.ok
         ? `${icon('check')}<span><b>Connection works.</b> ${esc(r.model)} via ${esc(r.source)}.</span>`
-        : `${icon('alert')}<span><b>Connection failed.</b> ${esc(r.error)}</span>`;
+        : `${icon('alert')}<span><b>Connection failed.</b> ${esc(r.error || 'The provider replied unexpectedly.')}</span>`;
     } catch (err) {
       out.className = 'test-result is-bad';
       out.innerHTML = `${icon('alert')}<span>${esc(err.message)}</span>`;

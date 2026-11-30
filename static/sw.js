@@ -1,5 +1,5 @@
 // Darius service worker — app shell cache-first, API always networked.
-const CACHE = 'darius-shell-v5';
+const CACHE = 'darius-shell-v6';
 const SHELL = [
   '/',
   '/static/css/styles.css',

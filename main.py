@@ -89,18 +89,38 @@ def _user_public(u: dict) -> dict:
 @app.get("/api/settings")
 def get_settings(user: dict = Depends(auth.require_user)):
     key = (user["gemini_key"] or "").strip()
-    return {
+    provider = ai.active_provider()
+    base = {
         "has_user_key": bool(key),
         "key_masked": (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("set" if key else ""),
+        "provider": provider,
+    }
+    if provider == "agentrouter":
+        base.update({
+            "managed": True,
+            "model": config.AGENTROUTER_MODEL,
+            "models": ["gpt-6.2-sol", "gpt-6.2-astra"],
+            "reasoning": config.AGENTROUTER_REASONING,
+            "server_key_active": bool(config.AGENTROUTER_API_KEY),
+            "will_use": "AgentRouter (admin)",
+        })
+        return base
+    base.update({
+        "managed": False,
         "model": ai.resolve_model(user),
+        "models": ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
         "server_key_active": bool(config.SERVER_GEMINI_KEY),
         "will_use": "your key" if key else ("server key" if config.SERVER_GEMINI_KEY
                                            else "nothing — set DARIUS_SERVER_AI_KEY"),
-    }
+    })
+    return base
 
 
 @app.put("/api/settings")
 def put_settings(body: dict = Body(...), user: dict = Depends(auth.require_user)):
+    # When the administrator pins AgentRouter, per-user keys/models are ignored.
+    if ai.active_provider() == "agentrouter":
+        return get_settings(user)
     if "gemini_key" in body:
         db.ex("UPDATE users SET gemini_key=? WHERE id=?", (str(body["gemini_key"]).strip(), user["id"]))
     if "model" in body:
@@ -111,18 +131,14 @@ def put_settings(body: dict = Body(...), user: dict = Depends(auth.require_user)
 
 @app.post("/api/settings/test")
 def test_settings(body: dict = Body(default={}), user: dict = Depends(auth.require_user)):
-    """Test unsaved key/model values without touching what's stored."""
-    key = str(body.get("gemini_key") or "").strip() or ai.resolve_key(user)
-    model = str(body.get("model") or "").strip() or ai.resolve_model(user)
-    if not key:
-        return {"ok": False, "error": "No key configured (add yours in Settings)"}
+    """Test the active provider without touching what's stored."""
     try:
-        ai.test_key(key, model)
-        source = "your Gemini key" if str(body.get("gemini_key") or "").strip() else (
-            "your Gemini key" if (user["gemini_key"] or "").strip() else "server key")
-        return {"ok": True, "model": model, "source": source}
+        return ai.test_active(user,
+                              key=str(body.get("gemini_key") or "").strip(),
+                              model=str(body.get("model") or "").strip())
     except ai.AIUnavailable as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": str(e), "provider": ai.active_provider(),
+                "model": ai.active_model(user)}
 
 
 # ================================================================ agents

@@ -121,31 +121,81 @@ function passGate(info, slug) {
 
 function chatView(info, slug, messages, status) {
   return `<main class="public-main chat-main">
-    ${agentHero(info, `<button class="btn btn-small btn-ghost" id="savePass">${icon('download')} Save chat pass</button>`)}
-    <section class="card chat-panel">
-      <div class="chat-head">
-        <div class="chat-head-who">
-          <span class="online-dot"></span>
-          <span>${esc(info.name)}</span>
-          <span class="chat-head-status">${status === 'complete' ? 'Conversation complete' : 'Online now'}</span>
+    <div class="chat-layout">
+      <aside class="chat-rail">
+        <section class="rail-card rail-host">
+          <div class="rail-host-top">
+            <span class="rail-avatar">${avatar(info.name, 'avatar-xl')}<span class="rail-presence" aria-hidden="true"></span></span>
+            <div class="rail-host-copy">
+              <p class="eyebrow">A conversation with</p>
+              <h1 class="display">${esc(info.name)}</h1>
+              <p class="agent-host">Hosted by <b>${esc(info.owner || 'the owner')}</b></p>
+            </div>
+          </div>
+          <p class="rail-lede">Answer in your own words. This is a private, unhurried conversation — not a form.</p>
+          <div class="rail-facts">
+            <span class="rail-fact">${icon('lock')} Private 1:1</span>
+            ${info.disclose_ai ? `<span class="rail-fact">${icon('sparkle')} AI-assisted</span>` : ''}
+            <span class="rail-fact">${icon('clock')} About 3 minutes</span>
+          </div>
+        </section>
+        <section class="rail-card rail-how">
+          <p class="eyebrow">How it works</p>
+          <ol class="rail-steps">
+            <li><span>1</span><div><b>Say it naturally</b><p>Write like you would to a person. There are no wrong answers.</p></div></li>
+            <li><span>2</span><div><b>The host gets a tidy brief</b><p>Your answers become a clear record, so nothing gets lost.</p></div></li>
+            <li><span>3</span><div><b>Keep your pass</b><p>Return to this exact thread from any device.</p></div></li>
+          </ol>
+        </section>
+        <div class="rail-pass-wrap">
+          <button class="btn btn-small btn-ghost rail-pass" id="savePass">${icon('download')} Save chat pass</button>
+          <p class="rail-foot">${icon('shield')} Your answers stay between you and ${esc(info.owner || 'the host')}.</p>
         </div>
-        <span class="chat-head-note">${icon('lock')} Only you and the host</span>
-      </div>
-      <div class="chat-stream" id="chatHost" role="log" aria-live="polite">
-        ${messages.map((m) => bubble(m)).join('')}
-      </div>
-      <div class="chat-compose">
-        <textarea id="chatIn" rows="1" placeholder="Write a message…" aria-label="Message"></textarea>
-        <button class="btn btn-primary chat-send" id="chatSend" aria-label="Send message" disabled>${icon('send')}</button>
-      </div>
-      <p class="chat-note" id="chatNote">${status === 'complete' ? 'That is everything the host needed — you can still write anytime.' : 'Press Enter to send. Shift + Enter for a new line.'}</p>
-    </section>
+      </aside>
+      <section class="card chat-panel">
+        <div class="chat-head">
+          <div class="chat-head-who">
+            <span class="online-dot"></span>
+            <span class="chat-head-name">${esc(info.name)}</span>
+            <span class="chat-head-status" id="chatStatus">${status === 'complete' ? 'Conversation complete' : 'Online now'}</span>
+          </div>
+          <span class="chat-head-note">${icon('lock')} Only you and the host</span>
+        </div>
+        <div class="chat-stream" id="chatHost" role="log" aria-live="polite">
+          <div class="chat-day"><span>Today</span></div>
+          ${messages.map((m) => bubble(m, info)).join('')}
+        </div>
+        <div class="chat-compose">
+          <div class="composer-box">
+            <textarea id="chatIn" rows="1" placeholder="Write a message…" aria-label="Message"></textarea>
+            <button class="btn btn-primary chat-send" id="chatSend" aria-label="Send message" disabled>${icon('send')}</button>
+          </div>
+          <p class="chat-note" id="chatNote">${status === 'complete' ? 'That is everything the host needed — you can still write anytime.' : 'Press Enter to send. Shift + Enter for a new line.'}</p>
+        </div>
+      </section>
+    </div>
   </main>`;
 }
 
-function bubble(m) {
-  const cls = m.role === 'user' ? 'user' : 'agent';
-  return `<div class="bubble ${cls}">${esc(m.text)}</div>`;
+function clock(value) {
+  let raw = value;
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)) {
+    raw = `${raw.replace(' ', 'T')}Z`;
+  }
+  const d = raw ? new Date(raw) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function bubble(m, info) {
+  const role = m.role === 'user' ? 'user' : 'agent';
+  return `<div class="bubble-row ${role}">
+    ${role === 'agent' ? `<span class="bubble-face">${avatar(info.name)}</span>` : ''}
+    <div class="bubble-stack">
+      <div class="bubble ${role}">${esc(m.text)}</div>
+      <span class="bubble-time">${clock(m.created_at)}</span>
+    </div>
+  </div>`;
 }
 
 function bindPassGate(root, info, slug, sessionToken, messages, status) {
@@ -188,7 +238,7 @@ function bindChat(root, info, slug, sessionToken, status) {
     input.style.height = Math.min(input.scrollHeight, 140) + 'px';
   };
   const pushTyping = () => {
-    host.insertAdjacentHTML('beforeend', '<div class="bubble agent typing" id="typing"><i></i><i></i><i></i></div>');
+    host.insertAdjacentHTML('beforeend', `<div class="bubble-row agent" id="typing"><span class="bubble-face">${avatar(info.name)}</span><div class="bubble agent typing"><i></i><i></i><i></i></div></div>`);
     host.scrollTop = 1e9;
   };
   const send = async () => {
@@ -197,20 +247,22 @@ function bindChat(root, info, slug, sessionToken, status) {
     sending = true;
     input.value = '';
     updateSend();
-    host.insertAdjacentHTML('beforeend', bubble({ role: 'user', text }));
+    host.insertAdjacentHTML('beforeend', bubble({ role: 'user', text, created_at: new Date().toISOString() }, info));
     host.scrollTop = 1e9;
     pushTyping();
     try {
       const res = await api('/api/public/message', { method: 'POST', body: { session_token: sessionToken, text } });
       root.querySelector('#typing')?.remove();
-      host.insertAdjacentHTML('beforeend', bubble({ role: 'agent', text: res.reply }));
+      host.insertAdjacentHTML('beforeend', bubble({ role: 'agent', text: res.reply, created_at: new Date().toISOString() }, info));
       status = res.status;
+      const statusEl = root.querySelector('#chatStatus');
+      if (status === 'complete' && statusEl) statusEl.textContent = 'Conversation complete';
       if (note) note.textContent = status === 'complete'
         ? 'That is everything the host needed — you can still write anytime.'
         : 'Press Enter to send. Shift + Enter for a new line.';
     } catch (err) {
       root.querySelector('#typing')?.remove();
-      host.insertAdjacentHTML('beforeend', `<div class="bubble agent error-bubble">${icon('alert')} ${esc(err.message || 'Message could not be delivered. Try again.')}</div>`);
+      host.insertAdjacentHTML('beforeend', `<div class="bubble-row agent"><span class="bubble-face">${avatar(info.name)}</span><div class="bubble-stack"><div class="bubble agent error-bubble">${icon('alert')} ${esc(err.message || 'Message could not be delivered. Try again.')}</div></div></div>`);
     }
     host.scrollTop = 1e9;
     sending = false;

@@ -23,25 +23,31 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 First run creates `darius.db` (SQLite). Sign up, spawn an agent, share the `/c/{slug}` link.
 
-## AI — Gemini only (Google AI Studio)
+## AI — AgentRouter by default, Gemini optional
 
-One provider, no fallbacks or demo mode. Two key sources, in priority order:
+The workspace administrator picks the provider with `DARIUS_AI_PROVIDER`:
 
-1. **Per-user key** — paste your [Google AI Studio](https://aistudio.google.com/apikey) key in
-   **Settings**. Stored against your account, used for your agents only.
-2. **Server key** — `DARIUS_SERVER_AI_KEY` in `.env` (local) or a Railway variable (cloud).
-   Users without their own key automatically ride it.
+- **`agentrouter`** (recommended) — every interview, extraction, query, and reply runs on the
+  managed AgentRouter key. Users need no key and see the provider as admin-managed.
+- **`gemini`** — Google AI Studio, using a per-user key first and the server key as fallback.
+- **`auto`** — AgentRouter when a key is configured, otherwise Gemini.
 
 ```env
-DARIUS_SERVER_AI_KEY=AQ.…        # your Google AI Studio key
-DARIUS_DEFAULT_MODEL=gemini-3.5-flash
+DARIUS_AI_PROVIDER=agentrouter
+DARIUS_AGENTROUTER_KEY=sk-…            # managed by the administrator
+DARIUS_AGENTROUTER_MODEL=gpt-6.2-sol   # or gpt-6.2-astra
+DARIUS_AGENTROUTER_REASONING=low       # Sol only; Astra rejects the hint
 ```
 
-**Model**: `gemini-3.5-flash` is the default (fast, strong at structured extraction). For more
-free headroom, set `DARIUS_DEFAULT_MODEL=gemini-3.5-flash-lite`; change it per user in Settings
-too. Legacy `gemini-2.5-*` names are retired upstream — Darius maps them to the current models.
-**Test it** pings Gemini and tells you whether it used your key or the server's. When quota is
-hit the UI says so plainly (429) — nothing is faked.
+AgentRouter speaks the OpenAI **Responses API** (`/v1/responses`), not chat completions, and the
+gateway only answers clients that identify as a coding tool — Darius sends a
+`codex_cli_rs` User-Agent. The GPT-6.2 models reject `temperature`, so Darius never sends it.
+`gpt-6.2-sol` is the default for speed; `gpt-6.2-astra` is available for heavier drafts.
+**Test connection** in Settings pings the active provider and reports the exact model and source.
+If AgentRouter is unreachable, AI features pause with a clear message — nothing is faked.
+
+To use Gemini instead, set `DARIUS_AI_PROVIDER=gemini` and provide
+`DARIUS_SERVER_AI_KEY` (Google AI Studio). Users can still add their own key in Settings.
 
 ## Deploy to Railway
 
@@ -51,14 +57,18 @@ root, next to `requirements.txt`.
 1. Push the project to GitHub. In Railway: **New Project → Deploy from GitHub repo** and leave
    **Root Directory** at the repository root.
 2. Add variables (Railway → your service → Variables):
-   - `DARIUS_SERVER_AI_KEY` — your Google AI Studio key (required)
-   - `DARIUS_DEFAULT_MODEL` — optional, defaults to `gemini-3.5-flash`
+   - `DARIUS_AI_PROVIDER` — `agentrouter` (recommended) or `gemini`
+   - `DARIUS_AGENTROUTER_KEY` — your AgentRouter key (required for AgentRouter)
+   - `DARIUS_AGENTROUTER_MODEL` — optional, defaults to `gpt-6.2-sol`
+   - `DARIUS_SERVER_AI_KEY` — Google AI Studio key (required only for Gemini mode)
+   - `DARIUS_DEFAULT_MODEL` — optional Gemini model, defaults to `gemini-3.5-flash`
 3. **Attach a volume** (Railway → service → Volumes, mount path `/data`) and set
    `DARIUS_DB=/data/darius.db`. Without it, SQLite resets on every redeploy.
 4. Deploy. Generate a domain (Settings → Networking) — the PWA is served from the same origin.
 
-Note: the Gemini API is geo-restricted; deploy in a supported region (Railway's US/EU regions
-are fine). If a call fails the app surfaces Google's reason in the UI instead of guessing.
+Note: AgentRouter is called server-side, so respondents never see a provider key. If you switch
+to Gemini, deploy in a supported region (Railway's US/EU regions are fine) — the API is
+geo-restricted, and the app surfaces Google's reason in the UI instead of guessing.
 
 ## What's inside (feature → where)
 
@@ -80,7 +90,8 @@ are fine). If a call fails the app surfaces Google's reason in the UI instead of
 | Delegated mass replies from one instruction | Compose mode: delegate |
 | Two-way closure — replies land in the person's own thread | automatic; completed chats reopen |
 | AI disclosure by default (trust + NDPA-friendly) | Setup toggle; shown as a chip in public chat |
-| Bring-your-own Gemini key / server key | Settings |
+| Bring-your-own Gemini key / server key | Settings (only when the admin selects Gemini mode) |
+| Admin-managed AgentRouter provider | `DARIUS_AI_PROVIDER` + Settings → provider health |
 | PWA (installable, offline shell, API always networked) | manifest + sw.js + icons |
 
 ## Architecture
@@ -88,7 +99,7 @@ are fine). If a call fails the app surfaces Google's reason in the UI instead of
 ```
 darius/
 ├── main.py            # FastAPI: every route + SPA/PWA static serving
-├── ai.py              # all Gemini calls (interview, draft, rules, query, refine, delegate)
+├── ai.py              # provider dispatch (AgentRouter + Gemini) for every AI call
 ├── db.py              # SQLite schema + helpers (WAL)
 ├── auth.py            # PBKDF2 + bearer tokens
 ├── config.py          # .env loading
