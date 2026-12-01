@@ -4,6 +4,7 @@ import { icon, logoMark, rippleArt } from './icons.js';
 import { appShell, wireShell, pageHead, avatar, emptyState, mountOverlay, spinner, statusPill } from './ui.js';
 import { workspaceView } from './workspace.js';
 import { publicChat } from './chat.js';
+import { landingView } from './landing.js';
 
 const app = document.getElementById('app');
 const me = { user: null };
@@ -16,7 +17,8 @@ const MODEL_LABELS = {
 
 const routes = [
   { re: /^\/login$/, view: loginView },
-  { re: /^\/$/, view: dashboardView, auth: true },
+  { re: /^\/$/, view: landingRoute },
+  { re: /^\/dashboard$/, view: dashboardView, auth: true },
   { re: /^\/settings$/, view: settingsView, auth: true },
   { re: /^\/agent\/(\d+)$/, view: (m) => workspaceView(app, m[1], me), auth: true },
   { re: /^\/c\/([a-z0-9-]+)$/, view: (m) => publicChat(app, m[1]) },
@@ -26,7 +28,7 @@ export function nav(url) { history.pushState({}, '', url); route(); }
 window.dariusNav = nav;
 window.dariusLogout = async () => {
   try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* local sign-out is enough */ }
-  setToken(null); me.user = null; nav('/login');
+  setToken(null); me.user = null; nav('/');
 };
 window.addEventListener('popstate', route);
 
@@ -48,7 +50,7 @@ async function route() {
     }
     return;
   }
-  return nav(getToken() ? '/' : '/login');
+  return nav(getToken() ? '/dashboard' : '/');
 }
 
 async function ensureMe() {
@@ -58,25 +60,42 @@ async function ensureMe() {
 }
 
 function errorCard(msg) {
+  const backHref = getToken() ? '/dashboard' : '/';
+  const backLabel = getToken() ? 'Back to dashboard' : 'Back to home';
   const inner = `<main class="page narrow-page">
     <div class="card error-card">
       <span class="error-mark">${icon('alert')}</span>
       <p class="eyebrow">Something went wrong</p>
       <h1 class="display">A thread snapped</h1>
       <p class="muted">${esc(msg)}</p>
-      <a class="btn btn-primary" data-link href="/">${icon('arrowLeft')} Back to dashboard</a>
+      <a class="btn btn-primary" data-link href="${backHref}">${icon('arrowLeft')} ${backLabel}</a>
     </div>
   </main>`;
   return getToken() ? appShell(inner, { active: 'home', user: me.user }) : inner;
+}
+
+// ---------------------------------------------------------------- landing
+
+async function landingRoute() {
+  let signedIn = false;
+  if (getToken()) {
+    try { await ensureMe(); signedIn = true; } catch { setToken(null); }
+  }
+  landingView(app, { signedIn });
 }
 
 // ---------------------------------------------------------------- login
 
 async function loginView() {
   if (getToken()) {
-    try { await ensureMe(); return nav('/'); } catch { setToken(null); }
+    try { await ensureMe(); return nav('/dashboard'); } catch { setToken(null); }
   }
-  let mode = 'signin';
+  let mode = new URLSearchParams(location.search).get('mode') === 'signup' ? 'signup' : 'signin';
+  const setMode = (next) => {
+    mode = next;
+    history.replaceState({}, '', next === 'signup' ? '/login?mode=signup' : '/login');
+    render();
+  };
   const render = () => {
     const signup = mode === 'signup';
     app.innerHTML = `
@@ -84,7 +103,7 @@ async function loginView() {
       <section class="login-brand">
         <a class="brand brand-inverse" href="/" data-link aria-label="Darius home">
           ${logoMark()}
-          <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">Interview engine</span></span>
+          <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">AI intake engine</span></span>
         </a>
         <div class="login-hero">
           <p class="eyebrow eyebrow-light">Conversational research</p>
@@ -125,8 +144,8 @@ async function loginView() {
         </div>
       </section>
     </div>`;
-    document.getElementById('mSign').onclick = () => { mode = 'signin'; render(); };
-    document.getElementById('mUp').onclick = () => { mode = 'signup'; render(); };
+    document.getElementById('mSign').onclick = () => setMode('signin');
+    document.getElementById('mUp').onclick = () => setMode('signup');
     const pw = document.getElementById('password');
     document.getElementById('togglePw').onclick = () => {
       const showing = pw.type === 'text';
@@ -149,7 +168,7 @@ async function loginView() {
         const res = await api(signup ? '/api/auth/signup' : '/api/auth/login', { method: 'POST', body });
         setToken(res.token); me.user = res.user;
         toast(signup ? `Welcome, ${res.user.display_name}` : `Welcome back, ${res.user.display_name}`);
-        nav('/');
+        nav('/dashboard');
       } catch (err) {
         toast(err.message, false);
         btn.disabled = false;

@@ -68,7 +68,7 @@ export function logoMark(cls = '') {
 }
 
 export function brandLockup({ href = '/', linked = false, compact = false } = {}) {
-  const tag = compact ? '' : '<span class="brand-tag">Interview engine</span>';
+  const tag = compact ? '' : '<span class="brand-tag">AI intake engine</span>';
   const inner = `${logoMark()}<span class="brand-copy"><span class="brand-name">Darius</span>${tag}</span>`;
   return linked
     ? `<a class="brand" href="${href}" data-link aria-label="Darius home">${inner}</a>`

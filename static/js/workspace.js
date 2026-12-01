@@ -30,7 +30,7 @@ export async function workspaceView(root, agentId, me) {
     <main class="page workspace-page">
       <header class="workspace-head">
         <nav class="breadcrumb" aria-label="Breadcrumb">
-          <a data-link href="/">Agents</a>${icon('chevronRight')}<span>${esc(S.agent.name)}</span>
+          <a data-link href="/dashboard">Agents</a>${icon('chevronRight')}<span>${esc(S.agent.name)}</span>
         </nav>
         <div class="workspace-title-row">
           <div class="workspace-title">
@@ -245,7 +245,7 @@ export async function workspaceView(root, agentId, me) {
       if (!ok) return;
       await api(`/api/agents/${S.agent.id}`, { method: 'DELETE' });
       toast('Agent deleted');
-      nav('/');
+      nav('/dashboard');
     };
 
     async function saveAll(btn) {

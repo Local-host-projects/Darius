@@ -20,16 +20,16 @@ export function appShell(inner, { active = 'home', user = null } = {}) {
   <div class="app-shell">
     <aside class="sidebar">
       <div class="side-top">
-        <a class="brand" href="/" data-link aria-label="Darius home">
+        <a class="brand" href="/dashboard" data-link aria-label="Darius workspace">
           ${logoMark()}
           <span class="brand-copy">
             <span class="brand-name">Darius</span>
-            <span class="brand-tag">Interview engine</span>
+            <span class="brand-tag">AI intake engine</span>
           </span>
         </a>
         <p class="side-kicker">Workspace</p>
         <nav class="side-nav" aria-label="Main">
-          <a class="side-link ${active === 'home' ? 'active' : ''}" data-link href="/" ${active === 'home' ? 'aria-current="page"' : ''}>
+          <a class="side-link ${active === 'home' ? 'active' : ''}" data-link href="/dashboard" ${active === 'home' ? 'aria-current="page"' : ''}>
             ${icon('users')}<span>Agents</span>
           </a>
           <a class="side-link ${active === 'settings' ? 'active' : ''}" data-link href="/settings" ${active === 'settings' ? 'aria-current="page"' : ''}>

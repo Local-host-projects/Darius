@@ -106,6 +106,7 @@ darius/
 ├── docs/DESIGN.md     # feature digest + flows
 └── static/            # SPA (vanilla ES modules) + styles + manifest + sw + icons
     ├── js/app.js        # router, login, dashboard, settings
+    ├── js/landing.js    # public landing page — story, product art, CTAs
     ├── js/workspace.js  # setup / records / inbox / broadcasts
     ├── js/chat.js       # public 1:1 chat + downloadable chat pass
     ├── js/icons.js      # inline icon set + octopus logo
@@ -116,6 +117,17 @@ darius/
 **One record = one conversation = one respondent.** Operator messages are delivered into the
 respondent's own 1:1 thread; respondents never see each other. Completed conversations reopen
 whenever the operator sends something, so the loop closes both ways.
+
+## Routes
+
+| Path | What |
+|---|---|
+| `/` | Public landing page; signed-in visitors see an "Open workspace" action |
+| `/login` | Sign in — `/login?mode=signup` opens the create-account tab |
+| `/dashboard` | Auth-protected workspace: agents, records, inbox, compose |
+| `/agent/{id}` | Workspace deep link for one agent |
+| `/settings` | Provider and account settings |
+| `/c/{slug}` | Public respondent chat |
 
 ## API surface (all JSON, bearer-token auth except `/api/public/*`)
 
@@ -138,4 +150,5 @@ Interactive docs at `/docs` (FastAPI auto).
 - The interviewer keeps a scratchpad note per conversation (fields already asked) — no repeats.
 - Query operates over up to 400 records per call; batch your thinking or add embeddings later.
 - Built as an entry for the **AI in Nigeria × Flutterwave AI Startup Challenge** — the
-  freelancer/merchant use case (bio link → interviews → hot-lead broadcast) is the headline demo.
+  freelancer/merchant use case (bio link → interview → qualified lead → Flutterwave payment link
+  in the same thread) is the headline demo.

@@ -91,13 +91,18 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 - **What:** installable on phone/desktop; app shell cached, works offline for browsing the last-seen UI; API always live-networked.
 - **How:** `manifest.webmanifest` (icons, theme cream), `sw.js` (shell cache-first, API network-only), responsive layout down to 375 px.
 
+### F18. Public landing page
+- **What:** `/` is the story before the workspace — DM-led businesses losing good leads, one shareable link, an adaptive interview, a sheet that fills itself, and a close with a Flutterwave payment link. Signed-in visitors see "Open workspace" instead of sign-up CTAs.
+- **Why:** the product needs a front door that sells the outcome (qualified leads and deposits) without a sales call, and the pitch/demo needs a narrative spine.
+- **How:** `static/js/landing.js` renders the page; `app.js` keeps it public at `/` while the workspace lives at `/dashboard`; auth-protected routes redirect to `/login`. CTAs deep-link to `/login?mode=signup`. The receipt art is illustrative — the real close is the operator pasting their own Flutterwave link into the private thread. Scroll reveals respect `prefers-reduced-motion`.
+
 ---
 
 ## Part 2 — Flows
 
 ### Operator journey
 ```
-signup → Dashboard (agent cards)
+landing (/) → signup → Dashboard (agent cards)
   → Create agent (name + brief) ──AI──▶ schema draft + persona + opening line
   → Setup tab: edit fields · edit computed logic · set live · copy /c/{slug} link
   → share link (bio / WhatsApp / DMs)
@@ -109,6 +114,7 @@ signup → Dashboard (agent cards)
        └ delegate   → instruction only; AI drafts per person
   → Inbox tab: unified stream · open any booth (override) · reply 1:1
   → respondent replies → conversation reactivates → table updates
+  → close: send a Flutterwave payment link in the same thread → deposit paid
 ```
 
 ### Respondent journey
