@@ -205,6 +205,17 @@ export async function workspaceView(root, agentId, me) {
           <a class="text-link" href="${esc(pubLink)}" target="_blank" rel="noopener">Preview the public chat ${icon('arrowUpRight')}</a>
         </section>
 
+        <section class="card">
+          <div class="card-head"><div><p class="eyebrow">Closing</p><h2 class="display">Deposit link</h2></div><span class="chip green">${icon('card')} Flutterwave</span></div>
+          <p class="card-lede">Paste your Flutterwave payment link once. On mobile, every lead card gets a one-tap deposit action.</p>
+          <div class="field">
+            <label for="pPayLink">Payment link <span class="label-note">optional</span></label>
+            <input type="url" id="pPayLink" placeholder="https://flutterwave.com/pay/..." value="${esc(S.agent.payment_link || '')}">
+            <span class="field-hint">Sent privately to one person, never broadcast.</span>
+          </div>
+          <button class="btn btn-small btn-primary" data-save>${icon('check')} Save link</button>
+        </section>
+
         <section class="card loop-card">
           <p class="eyebrow">The loop</p>
           <ol class="steps">
@@ -255,6 +266,7 @@ export async function workspaceView(root, agentId, me) {
       try {
         const res = await api(`/api/agents/${S.agent.id}`, { method: 'PUT', body: {
           brief: val('#pBrief'), personality: val('#pPersona'), opening_message: val('#pOpening'),
+          payment_link: val('#pPayLink'),
           disclose_ai: document.getElementById('pDisclose').checked,
           schema: { fields: S.fields }, logic: { computed: S.computeds },
         } });
@@ -511,7 +523,37 @@ export async function workspaceView(root, agentId, me) {
           </tr>`;
           }).join('')}
         </tbody>
-      </table></div>`;
+      </table></div>
+      <div class="lead-cards">
+        ${S.rows.map((r) => {
+          const hit = S.segment ? hitSet.has(r.id) : null;
+          const rank = (f) => {
+            const s = `${f.key} ${f.label}`.toLowerCase();
+            if (/budget|price|amount|fee|cost/.test(s)) return 0;
+            if (/date|when|timeline|deadline/.test(s)) return 1;
+            if (/whatsapp|phone|contact|email/.test(s)) return 2;
+            if (/need|type|occasion|service/.test(s)) return 3;
+            return 4;
+          };
+          const shown = S.fields.filter((f) => f.key !== 'name')
+            .sort((a, b) => rank(a) - rank(b)).slice(0, 4);
+          return `<article class="lead-card ${hit === true ? 'hit' : hit === false ? 'dim' : ''}" data-rid="${r.id}">
+            <div class="lead-card-top">
+              <label class="lead-check"><input type="checkbox" class="row-check" data-rid="${r.id}" ${S.selected.has(r.id) ? 'checked' : ''} aria-label="Select ${esc(r.respondent_name)}"></label>
+              <span class="row-person">${avatar(r.respondent_name)}<span>${esc(r.respondent_name)}</span></span>
+              ${statusPill(r.conv_status)}
+            </div>
+            <div class="lead-card-fields">
+              ${shown.map((f) => `<div class="lead-card-field"><span>${esc(f.label)}</span><b>${esc(fmtVal(r.data[f.key], f) || '—')}</b></div>`).join('')}
+            </div>
+            ${S.computeds.length ? `<div class="lead-card-grades">${S.computeds.map((c) => `<span class="computed-chip" style="background:${chipColor(c, r.computed[c.key])}">${esc(c.label || c.key)}: ${esc(r.computed[c.key] ?? '—')}</span>`).join('')}</div>` : ''}
+            <div class="lead-card-actions">
+              <button class="btn btn-small btn-ghost" data-open="${r.conversation_id}">${icon('message')} Open booth</button>
+              ${S.agent.payment_link ? `<button class="btn btn-small btn-primary" data-pay="${r.id}">${icon('card')} Send deposit link</button>` : ''}
+            </div>
+          </article>`;
+        }).join('')}
+      </div>`;
 
       document.getElementById('checkAll').onchange = (e) => {
         if (e.target.checked) S.rows.forEach((r) => S.selected.add(r.id));
@@ -528,10 +570,33 @@ export async function workspaceView(root, agentId, me) {
       host.querySelectorAll('[data-open]').forEach((el) => {
         el.onclick = () => openBooth(+el.dataset.open);
       });
+      host.querySelectorAll('[data-pay]').forEach((el) => {
+        el.onclick = (e) => { e.stopPropagation(); sendDeposit(+el.dataset.pay); };
+      });
       host.querySelectorAll('.cell-editable').forEach((td) => {
         td.ondblclick = () => editCell(td);
       });
       renderSelBar();
+    }
+
+    async function sendDeposit(rid) {
+      const row = S.rows.find((r) => r.id === rid);
+      const link = (S.agent.payment_link || '').trim();
+      if (!row || !link) return;
+      const budgetField = S.fields.find((f) => /budget|price|amount/i.test(`${f.key} ${f.label}`));
+      const amount = budgetField ? fmtVal(row.data[budgetField.key], budgetField) : '';
+      const first = String(row.respondent_name || 'there').trim().split(/\s+/)[0] || 'there';
+      const text = `Hi ${first}, here's the secure Flutterwave link for your deposit${amount ? ` (${amount})` : ''}: ${link}`;
+      const ok = await confirmDialog({
+        title: `Send deposit link to ${row.respondent_name}?`,
+        message: text,
+        confirmLabel: 'Send link',
+      });
+      if (!ok) return;
+      try {
+        await api(`/api/conversations/${row.conversation_id}/reply`, { method: 'POST', body: { text } });
+        toast('Deposit link sent privately');
+      } catch (err) { toast(err.message, false); }
     }
 
     function editCell(td) {
@@ -580,6 +645,13 @@ export async function workspaceView(root, agentId, me) {
   function fmtVal(v, f) {
     if (v === undefined || v === null || v === '') return '';
     if (Array.isArray(v)) return v.join(', ');
+    if (f?.type === 'number') {
+      const n = Number(v);
+      if (Number.isFinite(n)) {
+        const money = /budget|price|amount|fee|cost/i.test(`${f.key} ${f.label}`);
+        return `${money ? '₦' : ''}${n.toLocaleString('en-NG')}`;
+      }
+    }
     return String(v);
   }
 

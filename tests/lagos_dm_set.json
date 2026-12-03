@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "description": "Fifty real-shaped Lagos DM messages across photography, events, and beauty. The benchmark checks whether the interviewer preserves naira amounts, WhatsApp numbers, names, and timing when the language is casual, abbreviated, or Pidgin.",
+  "verticals": {
+    "photographer": {
+      "name": "Ada Studio",
+      "personality": "You are Ada Studio's warm, observant assistant. You speak like a Lagos creative who has shot hundreds of family, brand, and wedding sessions. You are never pushy.",
+      "fields": [
+        {"key": "name", "label": "Name", "type": "text", "description": "The person's name, as they introduce themselves", "required": true},
+        {"key": "shoot_type", "label": "Shoot type", "type": "text", "description": "Family, brand, wedding, headshots, or another kind of shoot", "required": false},
+        {"key": "shoot_date", "label": "Date", "type": "text", "description": "When they want the shoot, in their own words", "required": false},
+        {"key": "location", "label": "Location", "type": "text", "description": "Where the shoot will happen", "required": false},
+        {"key": "people_or_looks", "label": "People or looks", "type": "number", "description": "How many people or looks are involved", "required": false},
+        {"key": "budget", "label": "Budget", "type": "number", "description": "Their photography budget in naira", "required": false},
+        {"key": "whatsapp", "label": "WhatsApp", "type": "text", "description": "The best WhatsApp number to reach them", "required": false}
+      ]
+    },
+    "planner": {
+      "name": "Mira Events",
+      "personality": "You are Mira Events' calm, detail-loving assistant. You plan weddings, birthdays, and corporate dinners across Lagos. You ask like a planner, not a form.",
+      "fields": [
+        {"key": "name", "label": "Name", "type": "text", "description": "The person's name, as they introduce themselves", "required": true},
+        {"key": "event_type", "label": "Event type", "type": "text", "description": "Wedding, birthday, corporate dinner, or another event", "required": false},
+        {"key": "event_date", "label": "Event date", "type": "text", "description": "When the event will happen, in their own words", "required": false},
+        {"key": "venue", "label": "Venue", "type": "text", "description": "Venue or area for the event", "required": false},
+        {"key": "guest_count", "label": "Guests", "type": "number", "description": "How many guests they expect", "required": false},
+        {"key": "budget", "label": "Budget", "type": "number", "description": "Their event budget in naira", "required": false},
+        {"key": "whatsapp", "label": "WhatsApp", "type": "text", "description": "The best WhatsApp number to reach them", "required": false}
+      ]
+    },
+    "beauty": {
+      "name": "Tola Beauty",
+      "personality": "You are Tola Beauty's friendly, confident assistant. You book bridal, event, and shoot makeup across Lagos. You care about the occasion, the faces, and the finish.",
+      "fields": [
+        {"key": "name", "label": "Name", "type": "text", "description": "The person's name, as they introduce themselves", "required": true},
+        {"key": "occasion", "label": "Occasion", "type": "text", "description": "Wedding, birthday, shoot, or another occasion", "required": false},
+        {"key": "booking_date", "label": "Date", "type": "text", "description": "When they need makeup, in their own words", "required": false},
+        {"key": "location", "label": "Location", "type": "text", "description": "Where the makeup will happen", "required": false},
+        {"key": "faces", "label": "Faces", "type": "number", "description": "How many people need makeup", "required": false},
+        {"key": "hair_or_gele", "label": "Hair or gele", "type": "boolean", "description": "Whether they also need hair styling or gele", "required": false},
+        {"key": "budget", "label": "Budget", "type": "number", "description": "Their makeup budget in naira", "required": false},
+        {"key": "whatsapp", "label": "WhatsApp", "type": "text", "description": "The best WhatsApp number to reach them", "required": false}
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "photo-family-pidgin",
+      "vertical": "photographer",
+      "messages": [
+        "Good evening. My name na Ada, I saw your page.",
+        "I wan do family portrait for my mum 60th. This weekend if possible.",
+        "We dey Lekki, around 6 people.",
+        "Budget around 150k. I fit stretch small if the pictures sweet.",
+        "WhatsApp na 0803 123 4567."
+      ],
+      "expect": {"name": "Ada", "budget": 150000, "phone": "08031234567", "date_contains": ["weekend", "2026-12-05", "2026-12-06"]}
+    },
+    {
+      "id": "photo-brand-launch",
+      "vertical": "photographer",
+      "messages": [
+        "Hi, I'm Tunde. Do you shoot brand campaigns?",
+        "It's for a skincare launch, next week Friday.",
+        "At our studio in Ikeja, 3 looks.",
+        "We have ₦1.2m for photography.",
+        "Best number is 0706-555-0192."
+      ],
+      "expect": {"name": "Tunde", "budget": 1200000, "phone": "07065550192", "date_contains": ["friday", "2026-12-11"]}
+    },
+    {
+      "id": "photo-wedding-december",
+      "vertical": "photographer",
+      "messages": [
+        "Hello, my name is Zainab.",
+        "I'm getting married on December 12 and need coverage.",
+        "Ikoyi, about 8 hours.",
+        "Budget is 350,000 naira, and we can go up for two photographers.",
+        "Reach me on 0812 345 6789."
+      ],
+      "expect": {"name": "Zainab", "budget": 350000, "phone": "08123456789", "date_contains": ["december 12", "2026-12-12"]}
+    },
+    {
+      "id": "plan-wedding-oriental",
+      "vertical": "planner",
+      "messages": [
+        "Hi, I'm Chidi. Are you available for a wedding?",
+        "December 20, at Oriental Hotel.",
+        "We're expecting 250 guests.",
+        "Our budget is around 2 million.",
+        "WhatsApp: 234 803 555 1212."
+      ],
+      "expect": {"name": "Chidi", "budget": 2000000, "phone": "2348035551212", "guests": 250, "date_contains": ["december 20", "2026-12-20"]}
+    },
+    {
+      "id": "plan-birthday-pidgin",
+      "vertical": "planner",
+      "messages": [
+        "My name na Ngozi. I dey plan surprise birthday.",
+        "End of this month, for my husband.",
+        "Around 80 people for our compound in Ajah.",
+        "I get 450k to spend, no wahala if small extra.",
+        "You can reach me for WhatsApp on 0805 222 7788."
+      ],
+      "expect": {"name": "Ngozi", "budget": 450000, "phone": "08052227788", "guests": 80, "date_contains": ["end of", "2026-12-31"]}
+    },
+    {
+      "id": "plan-corporate-dinner",
+      "vertical": "planner",
+      "messages": [
+        "Good morning, Emeka here. We need an annual dinner.",
+        "January 15, 120 guests.",
+        "The venue is Eko Hotel, Victoria Island.",
+        "Budget is N1.5m, all-in.",
+        "My line is 0814-777-9032."
+      ],
+      "expect": {"name": "Emeka", "budget": 1500000, "phone": "08147779032", "guests": 120, "date_contains": ["january 15", "2027-01-15"]}
+    },
+    {
+      "id": "beauty-bridal-gele",
+      "vertical": "beauty",
+      "messages": [
+        "Hi, I'm Fola. I need makeup for my wedding.",
+        "Next Saturday, at Ikoyi Registry.",
+        "Four faces: me, my mum, and two bridesmaids.",
+        "We need gele too. Budget is ₦180k.",
+        "WhatsApp 0903 111 2244."
+      ],
+      "expect": {"name": "Fola", "budget": 180000, "phone": "09031112244", "faces": 4, "date_contains": ["saturday", "2026-12-12"]}
+    },
+    {
+      "id": "beauty-birthday-tomorrow",
+      "vertical": "beauty",
+      "messages": [
+        "It's Bisi. Do you do birthday glam?",
+        "Tomorrow evening, around 6.",
+        "Just me, one face, at Yaba.",
+        "My budget is 60k. No gele.",
+        "You can WhatsApp 0705-888-3344."
+      ],
+      "expect": {"name": "Bisi", "budget": 60000, "phone": "07058883344", "faces": 1, "date_contains": ["tomorrow", "2026-12-03"]}
+    },
+    {
+      "id": "photo-low-intent-pidgin",
+      "vertical": "photographer",
+      "messages": [
+        "Abeg, na Yemi. How much una dey charge?",
+        "I just dey ask for now. Maybe next month.",
+        "E go be like 40k, I no wan spend pass that.",
+        "I dey Surulere. Two people.",
+        "No need to call, I go WhatsApp you: 0802 000 1122."
+      ],
+      "expect": {"name": "Yemi", "budget": 40000, "phone": "08020001122", "date_contains": ["next month", "2027-01"]}
+    },
+    {
+      "id": "beauty-price-check-plus234",
+      "vertical": "beauty",
+      "messages": [
+        "Hello, Amaka here. What's your rate for two faces?",
+        "Maybe before December, not fixed yet.",
+        "We're in Gbagada.",
+        "I was thinking 25k. That's my max.",
+        "My WhatsApp is +234 806 444 5566."
+      ],
+      "expect": {"name": "Amaka", "budget": 25000, "phone": "2348064445566", "faces": 2, "date_contains": ["december", "2026-11", "2026-12"]}
+    }
+  ]
+}

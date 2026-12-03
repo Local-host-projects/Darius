@@ -7,6 +7,7 @@ raise AIUnavailable and the affected feature pauses with a clear message.
 """
 import json
 import re
+import ssl
 
 import httpx
 
@@ -31,6 +32,20 @@ def active_model(user: dict | None = None) -> str:
     if active_provider() == "agentrouter":
         return config.AGENTROUTER_MODEL
     return resolve_model(user)
+
+
+def _tls_verify():
+    """Normal verification, or the opt-in local clock-skew workaround.
+
+    X509_V_FLAG_NO_CHECK_TIME (0x200000) still verifies the certificate chain
+    and signature; it only ignores the not-before/not-after window. This is for
+    demo machines with a badly skewed clock, never for production.
+    """
+    if not config.ALLOW_CLOCK_SKEW:
+        return True
+    ctx = ssl.create_default_context()
+    ctx.verify_flags |= 0x200000
+    return ctx
 
 
 # ---------------------------------------------------------------- key resolution
@@ -152,6 +167,7 @@ def agentrouter_generate(key: str, model: str, system: str, user: str,
             },
             json=payload,
             timeout=120,
+            verify=_tls_verify(),
         )
     except httpx.HTTPError as e:
         raise AIUnavailable(f"AgentRouter unreachable: {e.__class__.__name__}")
@@ -263,8 +279,17 @@ def coerce_value(raw, field: dict):
     if t == "number":
         if isinstance(raw, (int, float)):
             return raw
-        m = re.search(r"-?[\d,]+(?:\.\d+)?", str(raw).replace(",", ""))
-        return float(m.group()) if m else str(raw)
+        s = str(raw).strip().lower().replace(",", "").replace("₦", "")
+        m = re.search(r"(-?\d+(?:\.\d+)?)\s*(k|m|thousand|million)?", s)
+        if not m:
+            return str(raw)
+        num = float(m.group(1))
+        suffix = m.group(2)
+        if suffix in ("k", "thousand"):
+            num *= 1_000
+        elif suffix in ("m", "million"):
+            num *= 1_000_000
+        return int(num) if num.is_integer() else num
     if t == "boolean":
         if isinstance(raw, bool):
             return raw
@@ -274,6 +299,20 @@ def coerce_value(raw, field: dict):
             return [str(x) for x in raw]
         return [str(raw)]
     return str(raw)
+
+
+_PHONE_RE = re.compile(r"(?:\+?234|0)[\d\s\-()]{9,20}")
+
+
+def _find_phone(text: str) -> str:
+    """Pull a Nigerian mobile number out of casual text, separators and all."""
+    for match in _PHONE_RE.finditer(text or ""):
+        digits = re.sub(r"\D", "", match.group())
+        if len(digits) == 13 and digits.startswith("234"):
+            return digits
+        if len(digits) == 11 and digits.startswith("0"):
+            return digits
+    return ""
 
 
 # ---------------------------------------------------------------- 1. agent draft
@@ -298,6 +337,8 @@ Return JSON:
 
 Rules: 5-9 fields, at most 3 required; 0-3 computeds; keys lowercase snake_case;
 qualitative over bureaucratic — the owner is a normal person, not a corporation.
+Never mention Darius or the software in the personality or opening_message: the respondent
+should experience the owner's business, not the platform.
 Always make the FIRST field a required text field with key "name" and label "Name" so
 records can address people by name instead of a guest number."""
 
@@ -333,8 +374,18 @@ HARD RULES:
 - NEVER ask about a field that already has a value. Never repeat a question.
 - React like a human first ("Nice!", "Ah, that makes sense") before the next ask.
 - Only extract what the person actually said — NEVER invent or guess data.
+- You are the owner's assistant, not a platform. NEVER mention "Darius", the software, or
+  the product. Refer to the business by its name or "we"; say "I'll pass this to the team",
+  never "Darius will reach out".
 - Track yourself in "note": comma-separated field keys you have already asked about.
-- If EVERY required field has a value → set "done": true and close warmly in one short line.
+- Keep the interview moving until every schema field has a value. Ask about the most useful
+  missing fields first (required, then budget, date, contact), and skip fields that clearly
+  don't apply.
+- If the person signals they are finished ("that's all", "just checking", "no need"), stop
+  asking. Set "done": true only when every field has a value, or the person has ended the
+  conversation and the required fields are filled. Close warmly in one short line.
+- If the conversation is already done and the person adds something, absorb it and reply
+  briefly; do not restart the interview.
 - {disclosure}
 - Reply ONLY with JSON: {"reply": "...", "updates": {"field_key": extracted_value}, "done": false, "note": "asked,keys"}
 
@@ -363,9 +414,24 @@ def interview_turn(ctx: Ctx, agent: dict, record_data: dict, note: str,
                            or f"You are {agent['name']}'s assistant.")
                   .replace("{disclosure}", disclosure))
     out = ctx.json(sys_prompt, user_msg, temp=0.8)
+    updates = out.get("updates")
+    if not isinstance(updates, dict):
+        updates = {}
+    # Deterministic safety net: if the model missed a number the person typed,
+    # rescue it into the first empty phone-ish field. Never invents digits.
+    recent = " ".join(m.get("text", "") for m in history[-8:] if m.get("role") == "user")
+    for f in fields:
+        key = str(f.get("key") or "")
+        hint = f"{key} {f.get('label', '')}".lower()
+        if (key and key not in updates and not record_data.get(key)
+                and re.search(r"phone|whatsapp|contact|tel|line", hint)):
+            phone = _find_phone(recent)
+            if phone:
+                updates[key] = phone
+                break
     return {
         "reply": str(out.get("reply", "")).strip(),
-        "updates": out.get("updates") or {},
+        "updates": updates,
         "done": bool(out.get("done")),
         "note": str(out.get("note", "")),
     }

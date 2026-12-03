@@ -47,6 +47,11 @@ AGENTROUTER_BASE = os.environ.get(
 AGENTROUTER_MODEL = os.environ.get("DARIUS_AGENTROUTER_MODEL", "gpt-6.2-sol").strip()
 AGENTROUTER_USER_AGENT = os.environ.get(
     "DARIUS_AGENTROUTER_UA", "codex_cli_rs/0.20.0").strip()
+# Local-demo escape hatch. If the machine clock is behind the provider's newly
+# rotated certificate, the chain reads as "not yet valid". This keeps signature
+# and chain verification but skips the date check. Leave it off in production.
+ALLOW_CLOCK_SKEW = os.environ.get(
+    "DARIUS_SSL_ALLOW_CLOCK_SKEW", "").strip().lower() in ("1", "true", "yes", "on")
 # Only the Sol model accepts a reasoning hint; Astra rejects the field.
 AGENTROUTER_REASONING = os.environ.get(
     "DARIUS_AGENTROUTER_REASONING", "low").strip().lower()

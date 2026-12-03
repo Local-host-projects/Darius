@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS agents(
   brief TEXT NOT NULL DEFAULT '',
   personality TEXT NOT NULL DEFAULT '',
   opening_message TEXT NOT NULL DEFAULT '',
+  payment_link TEXT NOT NULL DEFAULT '',
   disclose_ai INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft',
   schema_json TEXT NOT NULL DEFAULT '{}',
@@ -93,6 +94,10 @@ def connect() -> sqlite3.Connection:
 
 def init_db():
     connect().executescript(SCHEMA)
+    # Lightweight migration for databases created before the payment link existed.
+    cols = {r["name"] for r in q("PRAGMA table_info(agents)")}
+    if "payment_link" not in cols:
+        connect().execute("ALTER TABLE agents ADD COLUMN payment_link TEXT NOT NULL DEFAULT ''")
     connect().commit()
 
 

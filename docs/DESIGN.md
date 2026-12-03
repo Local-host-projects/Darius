@@ -1,10 +1,14 @@
 # Darius — Feature Digest & Flow Definitions
 
-> One-line pitch: **Darius lets anyone spawn conversational agents that interview people at scale
-> and pour their answers into a living, queryable spreadsheet — then talk back.**
+> Category: **Darius is the outward-facing agent for DM-led businesses.** Every agent you have
+> met talks to you; Darius talks to your customers.
+
+Darius lets anyone spawn conversational agents that interview people at scale and pour their
+answers into a living, queryable spreadsheet — then talk back, follow up, and close with a
+payment link.
 
 Core primitive: **conversation as data acquisition**. Everything below hangs off the loop
-`collect → structure → query → act → respond`.
+`collect → structure → query → act → respond → close`.
 
 ---
 
@@ -23,7 +27,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F3. Autonomous interviewing
 - **What:** respondents open the link and get a 1:1 conversation. The agent asks one thing at a time, naturally, like a person doing a semi-structured interview — flexible with order, follows tangents, circles back.
 - **Why:** this is the outward "net". Quality of conversation = completion rate.
-- **How:** `POST /api/public/message` → one AI call returns strict JSON `{reply, updates, done, note}` — the reply plus any schema fields extracted so far. Required-field tracking decides wrap-up. Respondents resume their own thread via a session token in `localStorage`.
+- **How:** `POST /api/public/message` → one AI call returns strict JSON `{reply, updates, done, note}` — the reply plus any schema fields extracted so far. Required fields are the minimum for a usable lead, not the end: the interview closes only when the schema is covered or the person signals they are finished, so filling in a name does not end the conversation. Respondents resume their own thread via a session token in `localStorage`.
 
 ### F4. Structuring / extraction (chat → database)
 - **What:** every respondent message gets parsed into schema-shaped values immediately; the result is a record — "a database full of information" built from thousands of casual chats.
@@ -96,6 +100,21 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 - **Why:** the product needs a front door that sells the outcome (qualified leads and deposits) without a sales call, and the pitch/demo needs a narrative spine.
 - **How:** `static/js/landing.js` renders the page; `app.js` keeps it public at `/` while the workspace lives at `/dashboard`; auth-protected routes redirect to `/login`. CTAs deep-link to `/login?mode=signup`. The receipt art is illustrative — the real close is the operator pasting their own Flutterwave link into the private thread. Scroll reveals respect `prefers-reduced-motion`.
 
+### F19. Vertical starter templates
+- **What:** the create-agent modal offers three one-click starting points — photographer, event planner, makeup artist — alongside a blank brief.
+- **Why:** the demo and the first-run experience should show the product's shape in seconds, not ask a new user to invent a schema brief. Each template encodes a real DM-led business and its natural questions.
+- **How:** `AGENT_TEMPLATES` in `static/js/app.js` fills the name and brief; the normal AI schema draft still runs, so the result stays editable. `docs/POSITIONING.md` holds the research and category framing behind the three verticals. For a pre-populated demo, `scripts/seed_sample.py` creates a clearly labelled “Sample — Ada Studio” agent with four records; its payment link is deliberately empty until the owner pastes theirs.
+
+### F20. Flutterwave deposit link
+- **What:** each agent can carry a payment link (typically a Flutterwave page). The operator can send it into any 1:1 thread with one tap from a lead card, or paste it manually.
+- **Why:** the loop is not finished at "qualified lead"; the outward-facing agent should help the owner get paid. A deposit is the cleanest close for a photographer, planner, or makeup artist.
+- **How:** `payment_link` is stored per agent (SQLite column with a startup migration), validated as `http(s)` in `main.py`, serialized by the API, and edited in Setup → Deposit link. On mobile, each lead card has a deposit action that previews the exact message, including the naira amount when a budget field exists, before sending. This is a link hand-off, not a native Flutterwave API integration.
+
+### F21. Mobile lead cards
+- **What:** below 760 px the records table becomes a stack of lead cards: name, computed grade, the four most decision-useful fields, and actions to open the booth or send the deposit link.
+- **Why:** the person running a DM-led business is usually on a phone between shoots; a horizontally scrolling spreadsheet is not a usable workspace.
+- **How:** `static/js/workspace.js` renders `.lead-cards` only on narrow viewports and hides the desktop `.table-wrap`; the same records data drives both views, so there is no second source of truth. Card fields are ranked (budget, date, contact, need) rather than dumped in schema order.
+
 ---
 
 ## Part 2 — Flows
@@ -121,7 +140,7 @@ landing (/) → signup → Dashboard (agent cards)
 ```
 open /c/{slug} → disclosure chip ("AI assistant for {owner}…")
   → 1:1 chat · agent asks one thing at a time · answers quietly fill the schema
-  → wrap-up when required fields collected ("done")
+  → wrap-up when the schema is covered, or the person signals they are done ("done")
   → thread sleeps; operator messages (broadcast / override / delegate) land here
   → respondent returns via same device → resumes exact thread → replies → loop
 ```

@@ -15,6 +15,33 @@ const MODEL_LABELS = {
   'gemini-3.8-flash': 'Gemini 3.8 Flash — newest',
 };
 
+const AGENT_TEMPLATES = [
+  {
+    id: 'photographer',
+    label: 'Photographer',
+    blurb: 'Portraits, brand and events',
+    icon: 'sparkle',
+    name: 'Ada Studio',
+    brief: 'Qualify photography enquiries for a Lagos studio. Find out what the shoot is for, the date or rough timing, the location, how many people or looks, their budget in naira, and the best WhatsApp number. Grade a shoot within two weeks with a budget of at least ₦100,000 as hot; a serious brief with a flexible date as warm; casual price-checking as cold.',
+  },
+  {
+    id: 'planner',
+    label: 'Event planner',
+    blurb: 'Weddings, parties, corporate',
+    icon: 'clock',
+    name: 'Mira Events',
+    brief: 'Qualify event planning enquiries for a Lagos planner. Find out the event type, date, venue or area, guest count, budget in naira, and the best WhatsApp number. Grade an event within six weeks with a budget of at least ₦500,000 as hot; a solid brief with a flexible date as warm; a general price enquiry as cold.',
+  },
+  {
+    id: 'beauty',
+    label: 'Makeup artist',
+    blurb: 'Bridal, events and shoots',
+    icon: 'user',
+    name: 'Tola Beauty',
+    brief: 'Qualify makeup bookings for a Lagos beauty artist. Find out the occasion, date, location, number of faces, whether they need hair or gele, their budget in naira, and the best WhatsApp number. Grade a date within one week with a budget of at least ₦60,000 as hot; a bridal party as warm; casual pricing questions as cold.',
+  },
+];
+
 const routes = [
   { re: /^\/login$/, view: loginView },
   { re: /^\/$/, view: landingRoute },
@@ -103,7 +130,7 @@ async function loginView() {
       <section class="login-brand">
         <a class="brand brand-inverse" href="/" data-link aria-label="Darius home">
           ${logoMark()}
-          <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">AI intake engine</span></span>
+          <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">Outward-facing agent</span></span>
         </a>
         <div class="login-hero">
           <p class="eyebrow eyebrow-light">Conversational research</p>
@@ -314,7 +341,15 @@ function createModal() {
         </div>
         <button class="icon-btn" type="button" id="modalClose" aria-label="Close dialog">${icon('x')}</button>
       </div>
-      <p class="modal-sub">Name the agent and describe what you want to learn. Darius drafts the interview schema, persona, and opening message with AI. You can edit everything afterwards.</p>
+      <p class="modal-sub">Name the agent and describe what you want to learn. Start from a template or write your own brief — Darius drafts the interview schema, persona, and opening message with AI. You can edit everything afterwards.</p>
+      <div class="field">
+        <label>Start from a template <span class="label-note">optional</span></label>
+        <div class="mode-pick template-pick" role="group" aria-label="Agent templates">
+          ${AGENT_TEMPLATES.map((t) => `<button type="button" class="mode-option template-option" data-template="${t.id}" aria-pressed="false">
+            ${icon(t.icon)}<span><b>${esc(t.label)}</b><small>${esc(t.blurb)}</small></span>
+          </button>`).join('')}
+        </div>
+      </div>
       <div class="field">
         <label for="agName">Agent name</label>
         <input type="text" id="agName" placeholder="Ada Studio" maxlength="60" autocomplete="off">
@@ -334,6 +369,21 @@ function createModal() {
   el.querySelector('#modalClose').onclick = close;
   el.querySelector('#agCancel').onclick = close;
   const nameEl = el.querySelector('#agName');
+  const briefEl = el.querySelector('#agBrief');
+  el.querySelectorAll('[data-template]').forEach((b) => {
+    b.onclick = () => {
+      const t = AGENT_TEMPLATES.find((x) => x.id === b.dataset.template);
+      if (!t) return;
+      nameEl.value = t.name;
+      briefEl.value = t.brief;
+      el.querySelectorAll('[data-template]').forEach((x) => {
+        const on = x === b;
+        x.classList.toggle('active', on);
+        x.setAttribute('aria-pressed', String(on));
+      });
+      briefEl.focus();
+    };
+  });
   setTimeout(() => nameEl.focus(), 80);
   el.querySelector('#agGo').onclick = async () => {
     const name = nameEl.value.trim();

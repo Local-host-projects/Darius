@@ -1,12 +1,17 @@
 # Darius — talk once, reach a thousand
 
-**Spawn conversational agents that interview people at scale and pour their answers into a
-living, queryable spreadsheet — then talk back.**
+**Darius is the outward-facing agent for DM-led businesses.** Every agent you have met talks to
+you; Darius talks to your customers. It interviews them, turns the conversation into a living
+record, and helps you close with a Flutterwave payment link.
+
+It turns a shared link into a semi-structured interview, pours every answer into a living,
+queryable spreadsheet, and keeps the conversation open until the booking is closed.
 
 A monolithic FastAPI PWA: one process serves the API, the SPA frontend and the PWA shell.
 No build step, no Node, no queues — `uvicorn main:app` and you're live.
 
 > Full product digest + flow definitions: [`docs/DESIGN.md`](docs/DESIGN.md)
+> Category research and pitch language: [`docs/POSITIONING.md`](docs/POSITIONING.md)
 
 ---
 
@@ -21,7 +26,38 @@ pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-First run creates `darius.db` (SQLite). Sign up, spawn an agent, share the `/c/{slug}` link.
+First run creates `darius.db` (SQLite). Sign up, spawn an agent (or start from the photographer,
+event-planner, or makeup-artist template), and share the `/c/{slug}` link.
+
+## The three-minute demo
+
+One vertical, one complete loop — the photographer:
+
+1. **Landing → login.** The line to open with: “Every agent you have met talks to you. Darius
+   talks to your customers.”
+2. **Create agent → Photographer template.** Show the brief turning into a schema, persona, and
+   opening line. Set the deposit link to a Flutterwave payment page in Setup.
+3. **Open `/c/{slug}` on a phone.** Paste a real-shaped DM: “Hi, I’m Bidemi. I need a family
+   portrait for my mum’s 60th. This Sunday, six people, Lekki. Budget 150k. WhatsApp 0803 999
+   8877.” The agent asks one thing at a time and the record fills live.
+4. **Records → ask “who has a budget over 100k?”** Show the segment highlight, open Bidemi’s
+   booth, and send the deposit link from the lead card. The same thread shows the Flutterwave
+   message.
+5. **Close.** “The conversation was the form. The record is the database. The deposit link is
+   the close.”
+
+### Seeded sample workspace
+
+For a dashboard that is alive before the first live interview:
+
+```bash
+.\.venv\Scripts\python.exe scripts\seed_sample.py
+```
+
+This creates **Sample — Ada Studio**, a live `/c/sample-ada-studio` link, and four labelled
+leads. The payment link is intentionally empty — paste your own Flutterwave page in Setup, or
+seed it directly with `--payment-link https://flutterwave.com/pay/...`. Rebuild with `--reset`;
+the script refuses to touch a non-sample agent that happens to use the same slug.
 
 ## AI — AgentRouter by default, Gemini optional
 
@@ -46,8 +82,29 @@ gateway only answers clients that identify as a coding tool — Darius sends a
 **Test connection** in Settings pings the active provider and reports the exact model and source.
 If AgentRouter is unreachable, AI features pause with a clear message — nothing is faked.
 
+If a demo machine's clock is behind a freshly rotated provider certificate, AgentRouter can
+report "certificate is not yet valid." Set `DARIUS_SSL_ALLOW_CLOCK_SKEW=1` on that machine: it
+still verifies the certificate chain and signature, but skips the date window. Do not enable it
+in production. The real fix is to sync the machine clock.
+
 To use Gemini instead, set `DARIUS_AI_PROVIDER=gemini` and provide
 `DARIUS_SERVER_AI_KEY` (Google AI Studio). Users can still add their own key in Settings.
+
+## Verification
+
+`tests/lagos_dm_set.json` holds fifty real-shaped Lagos DM messages across photography, events,
+and beauty: naira shorthand, Pidgin, relative dates, and casual phone numbers. The benchmark
+runs those conversations through the same interview prompt and checks the extracted record:
+
+```bash
+.\.venv\Scripts\python.exe tests\eval_lagos_dms.py
+.\.venv\Scripts\python.exe tests\eval_lagos_dms.py --only photo-family-pidgin --verbose
+```
+
+The current set passes **10/10 conversations** on hard checks (name, budget, phone, guest/face
+count). Dates are reported as warnings because “this weekend” or “next month” can resolve
+differently by run date. On a demo machine with a skewed clock, add `--insecure` for the
+benchmark process only; the app keeps normal certificate verification.
 
 ## Deploy to Railway
 
@@ -75,6 +132,10 @@ geo-restricted, and the app surfaces Google's reason in the UI instead of guessi
 | Feature | Where |
 |---|---|
 | Spawn agent + shareable link | Dashboard → spawn → Setup tab ("share the net") |
+| Vertical starter templates (photographer / event planner / makeup artist) | Create-agent modal → template picker |
+| Per-agent Flutterwave deposit link | Setup → "Deposit link" |
+| One-tap deposit send with naira amount preview | Mobile lead card → "Send deposit link" |
+| Mobile lead cards (table becomes cards below 760 px) | Records tab |
 | Schema drafting from a plain-language brief | Setup → "re-draft with AI" / at creation |
 | Mandatory name capture (people, not guest numbers) | Schema (first required field) → Records + Inbox |
 | Semi-structured interviews (one question at a time, adaptive) | Public chat `/c/{slug}` |
@@ -148,6 +209,12 @@ Interactive docs at `/docs` (FastAPI auto).
 - SQLite in WAL mode; fine for a small team. On Railway use a volume (`DARIUS_DB=/data/darius.db`);
   swap `db.py` for Postgres later if you outgrow it.
 - The interviewer keeps a scratchpad note per conversation (fields already asked) — no repeats.
+  Required fields are a minimum, not an ending: the interview closes only when the schema is
+  covered or the person signals they are done, so capturing a name does not end the chat.
+- Nigerian mobile numbers are normalized whether typed as `0803 123 4567`, `0706-555-0192`, or
+  `+234 806 444 5566`; a deterministic fallback rescues a number the model misses.
+- The Flutterwave integration is a per-agent payment-link hand-off, not a native API integration.
+  Nothing in the product claims otherwise.
 - Query operates over up to 400 records per call; batch your thinking or add embeddings later.
 - Built as an entry for the **AI in Nigeria × Flutterwave AI Startup Challenge** — the
   freelancer/merchant use case (bio link → interview → qualified lead → Flutterwave payment link

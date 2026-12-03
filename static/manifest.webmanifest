@@ -1,5 +1,5 @@
 {
-  "name": "Darius — AI intake engine",
+  "name": "Darius — outward-facing agent",
   "short_name": "Darius",
   "description": "One shareable link turns a conversation into a qualified lead — captured, queryable and ready to close.",
   "start_url": "/",

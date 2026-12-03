@@ -23,7 +23,7 @@ export function landingView(root, { signedIn = false } = {}) {
           ${logoMark()}
           <span class="brand-copy">
             <span class="brand-name">Darius</span>
-            <span class="brand-tag">AI intake engine</span>
+            <span class="brand-tag">Outward-facing agent</span>
           </span>
         </a>
         <nav class="land-nav-links" aria-label="Landing">
@@ -161,7 +161,7 @@ export function landingView(root, { signedIn = false } = {}) {
       <section class="land-section land-product" id="product">
         <div class="land-product-copy" data-reveal>
           <p class="eyebrow">The product</p>
-          <h2 class="land-h2">Not another chatbot. An intake engine.</h2>
+          <h2 class="land-h2">Not another chatbot. An outward-facing agent.</h2>
           <p class="land-product-lede">Every answer is extracted into a structured record as the conversation happens. The result is a spreadsheet that reads like your business — and answers questions in plain language.</p>
           <ul class="land-checks">
             <li>${icon('check')}<div><b>Adaptive interviews</b><span>No repeated questions. No interrogation. Just a good conversation.</span></div></li>
@@ -265,7 +265,7 @@ export function landingView(root, { signedIn = false } = {}) {
         <div class="land-foot-brand">
           <a class="brand" href="/" data-link aria-label="Darius home">
             ${logoMark()}
-            <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">AI intake engine</span></span>
+            <span class="brand-copy"><span class="brand-name">Darius</span><span class="brand-tag">Outward-facing agent</span></span>
           </a>
           <p>Conversations in. Qualified leads out.</p>
         </div>

@@ -3,7 +3,9 @@ import { esc, stickerFor } from './api.js';
 import { icon, logoMark, netArt } from './icons.js';
 
 export function initials(name = '') {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  const parts = String(name).trim().split(/\s+/)
+    .map((part) => part.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
   if (!parts.length) return '?';
   return (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
 }
@@ -24,7 +26,7 @@ export function appShell(inner, { active = 'home', user = null } = {}) {
           ${logoMark()}
           <span class="brand-copy">
             <span class="brand-name">Darius</span>
-            <span class="brand-tag">AI intake engine</span>
+            <span class="brand-tag">Outward-facing agent</span>
           </span>
         </a>
         <p class="side-kicker">Workspace</p>

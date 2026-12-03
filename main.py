@@ -147,6 +147,7 @@ def _agent_dict(a: dict) -> dict:
     return {
         "id": a["id"], "name": a["name"], "slug": a["slug"], "brief": a["brief"],
         "personality": a["personality"], "opening_message": a["opening_message"],
+        "payment_link": a.get("payment_link", ""),
         "disclose_ai": bool(a["disclose_ai"]), "status": a["status"],
         "schema": db.jload(a["schema_json"], {"fields": []}),
         "logic": db.jload(a["logic_json"], {"computed": []}),
@@ -258,6 +259,12 @@ def update_agent(agent_id: int, body: dict = Body(...), user: dict = Depends(aut
         if col in body:
             sets.append(f"{col}=?")
             vals.append(str(body[col])[:2000])
+    if "payment_link" in body:
+        link = str(body["payment_link"]).strip()[:500]
+        if link and not re.match(r"^https?://", link, re.I):
+            fail(400, "Payment link must start with http:// or https://")
+        sets.append("payment_link=?")
+        vals.append(link)
     if "disclose_ai" in body:
         sets.append("disclose_ai=?")
         vals.append(1 if body["disclose_ai"] else 0)
@@ -655,8 +662,10 @@ def public_message(body: dict = Body(...)):
                 break
     contact_keys = ("contact", "whatsapp", "email", "phone")
     contact = next((str(data[k])[:120] for k in contact_keys if data.get(k)), "")
-    done = turn.get("done") or all(
-        (data.get(f["key"]) not in ("", None)) for f in fields.values() if f.get("required"))
+    # Required fields are the minimum for a usable lead, not the end of the interview.
+    # Only the model's judgment (or a fully covered schema) closes the conversation.
+    done = bool(turn.get("done")) or (bool(fields) and all(
+        data.get(f["key"]) not in ("", None, [], {}) for f in fields.values()))
     status = "complete" if done else "active"
     db.ex("""UPDATE conversations SET summary=?, respondent_name=?, respondent_contact=?,
              status=?, last_at=? WHERE id=?""",
