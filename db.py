@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS agents(
   personality TEXT NOT NULL DEFAULT '',
   opening_message TEXT NOT NULL DEFAULT '',
   payment_link TEXT NOT NULL DEFAULT '',
+  brand_color TEXT NOT NULL DEFAULT '#F7C948',
+  brand_tagline TEXT NOT NULL DEFAULT '',
   disclose_ai INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft',
   schema_json TEXT NOT NULL DEFAULT '{}',
@@ -54,7 +56,29 @@ CREATE TABLE IF NOT EXISTS messages(
   conversation_id INTEGER NOT NULL,
   role TEXT NOT NULL,
   text TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'text',
+  upload_id INTEGER,
+  client_id TEXT NOT NULL DEFAULT '',
+  meta_json TEXT NOT NULL DEFAULT '{}',
   broadcast_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS knowledge(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id INTEGER NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS uploads(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER NOT NULL,
+  token TEXT UNIQUE NOT NULL,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS records(
@@ -78,6 +102,8 @@ CREATE TABLE IF NOT EXISTS broadcasts(
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_conv_agent ON conversations(agent_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_agent ON knowledge(agent_id, id);
+CREATE INDEX IF NOT EXISTS idx_uploads_conv ON uploads(conversation_id, id);
 """
 
 
@@ -94,10 +120,27 @@ def connect() -> sqlite3.Connection:
 
 def init_db():
     connect().executescript(SCHEMA)
-    # Lightweight migration for databases created before the payment link existed.
-    cols = {r["name"] for r in q("PRAGMA table_info(agents)")}
-    if "payment_link" not in cols:
-        connect().execute("ALTER TABLE agents ADD COLUMN payment_link TEXT NOT NULL DEFAULT ''")
+    # Lightweight migrations for databases created before newer columns existed.
+    agent_cols = {r["name"] for r in q("PRAGMA table_info(agents)")}
+    for col, ddl in (
+        ("payment_link", "TEXT NOT NULL DEFAULT ''"),
+        ("brand_color", "TEXT NOT NULL DEFAULT '#F7C948'"),
+        ("brand_tagline", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in agent_cols:
+            connect().execute(f"ALTER TABLE agents ADD COLUMN {col} {ddl}")
+    msg_cols = {r["name"] for r in q("PRAGMA table_info(messages)")}
+    for col, ddl in (
+        ("kind", "TEXT NOT NULL DEFAULT 'text'"),
+        ("upload_id", "INTEGER"),
+        ("client_id", "TEXT NOT NULL DEFAULT ''"),
+        ("meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ):
+        if col not in msg_cols:
+            connect().execute(f"ALTER TABLE messages ADD COLUMN {col} {ddl}")
+    connect().execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_client "
+        "ON messages(conversation_id, client_id) WHERE client_id != ''")
     connect().commit()
 
 

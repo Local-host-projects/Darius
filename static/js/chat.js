@@ -1,10 +1,11 @@
 // Darius public chat — the respondent's private 1:1 booth.
 import { api, esc, toast } from './api.js';
 import { icon, logoMark } from './icons.js';
-import { avatar } from './ui.js';
+import { avatar, mountOverlay } from './ui.js';
 
 const SESS_KEY = (slug) => `darius_s_${slug}`;
 const PASS_KEY = (slug) => `darius_pass_${slug}`;
+const MAX_PHOTO = 6 * 1024 * 1024;
 
 export async function publicChat(root, slug) {
   let info;
@@ -48,18 +49,56 @@ export async function publicChat(root, slug) {
   }
   const needsPass = !hadSession && !urlToken && !localStorage.getItem(PASS_KEY(slug));
 
-  root.innerHTML = publicShell(info, slug, needsPass ? passGate(info, slug) : chatView(info, slug, messages, status));
+  root.innerHTML = publicShell(info, needsPass ? passGate(info, slug) : chatView(info, slug, messages, status));
   if (needsPass) bindPassGate(root, info, slug, sessionToken, messages, status);
-  else bindChat(root, info, slug, sessionToken, status);
+  else bindChat(root, info, slug, sessionToken, status, messages);
 }
 
-function publicShell(info, slug, inner) {
-  return `<div class="public-shell">
+/* ------------------------------------------------------------ brand */
+
+function normalizeHex(value) {
+  const hex = String(value || '').trim();
+  return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toUpperCase() : '#F7C948';
+}
+
+function rgb(hex) {
+  const n = parseInt(normalizeHex(hex).slice(1), 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function mix(hex, target, weight) {
+  const a = rgb(hex), b = rgb(target);
+  const channel = (x, y) => Math.round(x + (y - x) * weight);
+  return `#${[channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b)]
+    .map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
+
+function brandInk(hex) {
+  const { r, g, b } = rgb(hex);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? '#17161A' : '#FFFDF8';
+}
+
+function brandVars(color) {
+  const brand = normalizeHex(color);
+  return [
+    `--brand:${brand}`,
+    `--brand-soft:${mix(brand, '#FFFDF8', 0.86)}`,
+    `--brand-mid:${mix(brand, '#FFFDF8', 0.55)}`,
+    `--brand-deep:${mix(brand, '#17161A', 0.26)}`,
+    `--brand-ink:${brandInk(brand)}`,
+  ].join(';');
+}
+
+/* ------------------------------------------------------------ shell */
+
+function publicShell(info, inner) {
+  return `<div class="public-shell" style="${brandVars(info.brand_color)}">
     <header class="public-topbar">
-      <span class="brand brand-small">
+      <a class="brand brand-small" href="/" aria-label="Darius home">
         ${logoMark()}
         <span class="brand-copy"><span class="brand-name">Darius</span></span>
-      </span>
+      </a>
       <div class="public-badges">
         ${info.disclose_ai ? `<span class="chip blue">${icon('sparkle')} AI assistant</span>` : ''}
         <span class="chip ghost">${icon('lock')} Private 1:1</span>
@@ -77,7 +116,7 @@ function agentHero(info, extra = '') {
       <div>
         <p class="eyebrow">A conversation with</p>
         <h1 class="display">${esc(info.name)}</h1>
-        <p class="agent-host">Hosted by <b>${esc(info.owner || 'the owner')}</b></p>
+        <p class="agent-host">Hosted by <b>${esc(info.owner || 'the owner')}</b>${info.brand_tagline ? ` · ${esc(info.brand_tagline)}` : ''}</p>
       </div>
     </div>
     ${extra}
@@ -132,7 +171,7 @@ function chatView(info, slug, messages, status) {
               <p class="agent-host">Hosted by <b>${esc(info.owner || 'the owner')}</b></p>
             </div>
           </div>
-          <p class="rail-lede">Answer in your own words. This is a private, unhurried conversation — not a form.</p>
+          <p class="rail-lede">${esc(info.brand_tagline || 'Ask anything, answer in your own words. This is a private, unhurried conversation — not a form.')}</p>
           <div class="rail-facts">
             <span class="rail-fact">${icon('lock')} Private 1:1</span>
             ${info.disclose_ai ? `<span class="rail-fact">${icon('sparkle')} AI-assisted</span>` : ''}
@@ -152,51 +191,72 @@ function chatView(info, slug, messages, status) {
           <p class="rail-foot">${icon('shield')} Your answers stay between you and ${esc(info.owner || 'the host')}.</p>
         </div>
       </aside>
-      <section class="card chat-panel">
+      <section class="card chat-panel" aria-label="Conversation with ${esc(info.name)}">
         <div class="chat-head">
           <div class="chat-head-who">
-            <span class="online-dot"></span>
-            <span class="chat-head-name">${esc(info.name)}</span>
-            <span class="chat-head-status" id="chatStatus">${status === 'complete' ? 'Conversation complete' : 'Online now'}</span>
+            <span class="chat-head-avatar">${avatar(info.name)}</span>
+            <span class="chat-head-copy">
+              <span class="chat-head-name">${esc(info.name)}</span>
+              <span class="chat-head-status" id="chatStatus">${status === 'complete' ? 'Conversation complete' : 'Online now'}</span>
+            </span>
           </div>
           <span class="chat-head-note">${icon('lock')} Only you and the host</span>
         </div>
-        <div class="chat-stream" id="chatHost" role="log" aria-live="polite">
-          <div class="chat-day"><span>Today</span></div>
-          ${messages.map((m) => bubble(m, info)).join('')}
+        <div class="chat-stream-wrap">
+          <div class="chat-stream" id="chatHost" role="log" aria-live="polite"></div>
+          <button class="chat-jump" id="chatJump" type="button" hidden>${icon('arrowDown')} Jump to latest</button>
         </div>
         <div class="chat-compose">
+          <div class="compose-attachment" id="composeAttachment" hidden>
+            <div class="attach-chip">
+              <img id="attachThumb" alt="">
+              <span class="attach-copy"><b id="attachName"></b><small id="attachSize"></small></span>
+              <button class="icon-btn" id="attachRemove" type="button" aria-label="Remove photo">${icon('x')}</button>
+            </div>
+          </div>
           <div class="composer-box">
-            <textarea id="chatIn" rows="1" placeholder="Write a message…" aria-label="Message"></textarea>
+            <button class="composer-attach" id="chatAttach" type="button" aria-label="Attach a photo" title="Attach a photo">${icon('image')}</button>
+            <textarea id="chatIn" rows="1" placeholder="Write a message…" aria-label="Message" enterkeyhint="send"></textarea>
             <button class="btn btn-primary chat-send" id="chatSend" aria-label="Send message" disabled>${icon('send')}</button>
           </div>
-          <p class="chat-note" id="chatNote">${status === 'complete' ? 'That is everything the host needed — you can still write anytime.' : 'Press Enter to send. Shift + Enter for a new line.'}</p>
+          <input type="file" id="chatFile" accept="image/jpeg,image/png,image/webp" hidden>
+          <p class="chat-note" id="chatNote">${status === 'complete' ? 'That is everything the host needed — you can still write anytime.' : 'Enter to send · Shift + Enter for a new line'}</p>
         </div>
       </section>
     </div>
   </main>`;
 }
 
-function clock(value) {
+/* ------------------------------------------------------------ time */
+
+function dateOf(value) {
   let raw = value;
   if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)) {
     raw = `${raw.replace(' ', 'T')}Z`;
   }
   const d = raw ? new Date(raw) : new Date();
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? new Date() : d;
 }
 
-function bubble(m, info) {
-  const role = m.role === 'user' ? 'user' : 'agent';
-  return `<div class="bubble-row ${role}">
-    ${role === 'agent' ? `<span class="bubble-face">${avatar(info.name)}</span>` : ''}
-    <div class="bubble-stack">
-      <div class="bubble ${role}">${esc(m.text)}</div>
-      <span class="bubble-time">${clock(m.created_at)}</span>
-    </div>
-  </div>`;
+function clock(value) {
+  return dateOf(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+
+function dayKey(value) {
+  return dateOf(value).toDateString();
+}
+
+function dayLabel(value) {
+  const d = dateOf(value);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+/* ------------------------------------------------------------ bind */
 
 function bindPassGate(root, info, slug, sessionToken, messages, status) {
   let downloaded = false;
@@ -217,66 +277,262 @@ function bindPassGate(root, info, slug, sessionToken, messages, status) {
     const main = root.querySelector('.public-main');
     main.classList.add('is-leaving');
     setTimeout(() => {
-      root.innerHTML = publicShell(info, slug, chatView(info, slug, messages, status));
-      bindChat(root, info, slug, sessionToken, status);
+      root.innerHTML = publicShell(info, chatView(info, slug, messages, status));
+      bindChat(root, info, slug, sessionToken, status, messages);
       root.querySelector('.public-main')?.classList.add('view-in');
     }, 180);
   };
 }
 
-function bindChat(root, info, slug, sessionToken, status) {
+function normalizeMessage(m) {
+  return {
+    id: m.id,
+    role: m.role === 'user' ? 'user' : 'agent',
+    text: m.text || '',
+    kind: m.kind || 'text',
+    image: m.image || null,
+    sources: m.sources || [],
+    created_at: m.created_at,
+    pending: false,
+    failed: false,
+    error: '',
+  };
+}
+
+function bindChat(root, info, slug, sessionToken, initialStatus, initialMessages) {
   const host = root.querySelector('#chatHost');
   const input = root.querySelector('#chatIn');
   const sendBtn = root.querySelector('#chatSend');
   const note = root.querySelector('#chatNote');
-  let sending = false;
-  host.scrollTop = 1e9;
+  const statusEl = root.querySelector('#chatStatus');
+  const jump = root.querySelector('#chatJump');
+  const attachBtn = root.querySelector('#chatAttach');
+  const fileInput = root.querySelector('#chatFile');
+  const preview = root.querySelector('#composeAttachment');
+  const previewThumb = root.querySelector('#attachThumb');
+  const previewName = root.querySelector('#attachName');
+  const previewSize = root.querySelector('#attachSize');
+  const previewRemove = root.querySelector('#attachRemove');
+
+  const messages = (initialMessages || []).map(normalizeMessage);
+  let status = initialStatus;
+  let selectedFile = null;
+  let previewUrl = '';
+  let busy = false;
+  let typing = false;
+  let typingLabel = 'typing';
+  let stick = true;
+
+  const updateStatus = () => {
+    if (statusEl) statusEl.textContent = status === 'complete' ? 'Conversation complete' : 'Online now';
+    if (note) note.textContent = status === 'complete'
+      ? 'That is everything the host needed — you can still write anytime.'
+      : 'Enter to send · Shift + Enter for a new line';
+  };
+
+  const nearBottom = () => host.scrollHeight - host.scrollTop - host.clientHeight < 90;
+
+  const scrollBottom = (smooth = true) => {
+    host.scrollTo({ top: host.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    stick = true;
+    jump.hidden = true;
+  };
+
+  const updateJump = () => {
+    jump.hidden = nearBottom();
+  };
 
   const updateSend = () => {
-    sendBtn.disabled = sending || !input.value.trim();
+    sendBtn.disabled = busy || (!input.value.trim() && !selectedFile);
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 140) + 'px';
   };
-  const pushTyping = () => {
-    host.insertAdjacentHTML('beforeend', `<div class="bubble-row agent" id="typing"><span class="bubble-face">${avatar(info.name)}</span><div class="bubble agent typing"><i></i><i></i><i></i></div></div>`);
-    host.scrollTop = 1e9;
+
+  const setFile = (file) => {
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      toast('Send a JPEG, PNG, or WebP image', false);
+      return;
+    }
+    if (file.size > MAX_PHOTO) {
+      toast('Images need to be under 6 MB', false);
+      return;
+    }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    selectedFile = file;
+    previewUrl = URL.createObjectURL(file);
+    previewThumb.src = previewUrl;
+    previewName.textContent = file.name || 'Photo';
+    previewSize.textContent = formatBytes(file.size);
+    preview.hidden = false;
+    updateSend();
   };
+
+  const clearFile = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
+    selectedFile = null;
+    fileInput.value = '';
+    preview.hidden = true;
+    previewThumb.removeAttribute('src');
+    updateSend();
+  };
+
+  const renderStream = (force = false) => {
+    const shouldStick = force || stick || nearBottom();
+    host.innerHTML = streamHtml(messages, info, typing, typingLabel);
+    if (shouldStick) scrollBottom(!force);
+    else updateJump();
+  };
+
+  const runSend = async (message) => {
+    const draft = message.draft;
+    try {
+      let uploadId = draft.uploadId;
+      if (!uploadId && draft.file) {
+        typingLabel = 'sending photo';
+        const upload = await uploadImage(draft.file, sessionToken);
+        uploadId = upload.id;
+        draft.uploadId = uploadId;
+        typingLabel = 'typing';
+      }
+      const res = await api('/api/public/message', {
+        method: 'POST',
+        body: {
+          session_token: sessionToken,
+          text: draft.text,
+          upload_id: uploadId || null,
+          client_id: draft.clientId,
+        },
+      });
+      message.pending = false;
+      message.failed = false;
+      message.error = '';
+      const localUrl = message.image?.local ? message.image.url : '';
+      if (res.message) {
+        message.id = res.message.id;
+        message.created_at = res.message.created_at || message.created_at;
+        message.kind = res.message.kind || message.kind;
+        message.image = res.message.image || null;
+      } else if (localUrl) {
+        message.image = null;
+      }
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      message.draft = null;
+      const reply = res.reply_message
+        ? normalizeMessage(res.reply_message)
+        : { role: 'agent', text: res.reply || '…', created_at: new Date().toISOString(), sources: res.sources || [] };
+      if (!reply.sources?.length && res.sources?.length) reply.sources = res.sources;
+      messages.push(reply);
+      if (res.status) {
+        status = res.status;
+        updateStatus();
+      }
+    } catch (err) {
+      message.pending = false;
+      message.failed = true;
+      message.error = err.message || 'Message could not be delivered.';
+    } finally {
+      typing = false;
+      typingLabel = 'typing';
+      busy = false;
+      updateSend();
+      renderStream();
+      input.focus();
+    }
+  };
+
   const send = async () => {
     const text = input.value.trim();
-    if (!text || sending) return;
-    sending = true;
+    const file = selectedFile;
+    if ((!text && !file) || busy) return;
+    const draft = {
+      text,
+      file,
+      uploadId: null,
+      clientId: newId(),
+    };
+    const message = {
+      tempId: newId(),
+      role: 'user',
+      text,
+      kind: file ? 'image' : 'text',
+      image: file ? { url: URL.createObjectURL(file), local: true } : null,
+      created_at: new Date().toISOString(),
+      pending: true,
+      failed: false,
+      error: '',
+      draft,
+    };
+    messages.push(message);
     input.value = '';
+    clearFile();
+    busy = true;
+    typing = true;
+    typingLabel = file ? 'sending photo' : 'typing';
     updateSend();
-    host.insertAdjacentHTML('beforeend', bubble({ role: 'user', text, created_at: new Date().toISOString() }, info));
-    host.scrollTop = 1e9;
-    pushTyping();
-    try {
-      const res = await api('/api/public/message', { method: 'POST', body: { session_token: sessionToken, text } });
-      root.querySelector('#typing')?.remove();
-      host.insertAdjacentHTML('beforeend', bubble({ role: 'agent', text: res.reply, created_at: new Date().toISOString() }, info));
-      status = res.status;
-      const statusEl = root.querySelector('#chatStatus');
-      if (status === 'complete' && statusEl) statusEl.textContent = 'Conversation complete';
-      if (note) note.textContent = status === 'complete'
-        ? 'That is everything the host needed — you can still write anytime.'
-        : 'Press Enter to send. Shift + Enter for a new line.';
-    } catch (err) {
-      root.querySelector('#typing')?.remove();
-      host.insertAdjacentHTML('beforeend', `<div class="bubble-row agent"><span class="bubble-face">${avatar(info.name)}</span><div class="bubble-stack"><div class="bubble agent error-bubble">${icon('alert')} ${esc(err.message || 'Message could not be delivered. Try again.')}</div></div></div>`);
-    }
-    host.scrollTop = 1e9;
-    sending = false;
-    updateSend();
-    input.focus();
+    renderStream(true);
+    await runSend(message);
   };
+
+  const retry = async (tempId) => {
+    const message = messages.find((m) => m.tempId === tempId);
+    if (!message || busy) return;
+    message.failed = false;
+    message.pending = true;
+    message.error = '';
+    busy = true;
+    typing = true;
+    typingLabel = message.draft?.file ? 'sending photo' : 'typing';
+    updateSend();
+    renderStream(true);
+    await runSend(message);
+  };
+
+  host.addEventListener('click', (e) => {
+    const photo = e.target.closest('[data-lightbox]');
+    if (photo) {
+      openLightbox(photo.dataset.lightbox);
+      return;
+    }
+    const retryBtn = e.target.closest('[data-retry]');
+    if (retryBtn) retry(retryBtn.dataset.retry);
+  });
+
+  host.addEventListener('scroll', () => {
+    stick = nearBottom();
+    updateJump();
+  }, { passive: true });
+
+  // Photos load after the first paint; keep the stream pinned if we were at the bottom.
+  host.addEventListener('load', () => {
+    if (stick) scrollBottom(false);
+  }, true);
+
+  jump.onclick = () => scrollBottom();
 
   sendBtn.onclick = send;
   input.oninput = updateSend;
   input.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
   };
+  attachBtn.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    setFile(fileInput.files?.[0]);
+    fileInput.value = '';
+  };
+  previewRemove.onclick = clearFile;
+
+  updateStatus();
   updateSend();
-  input.focus();
+  renderStream(true);
+  setTimeout(() => {
+    scrollBottom(false);
+    input.focus();
+  }, 30);
 
   const saveBtn = root.querySelector('#savePass');
   if (saveBtn) saveBtn.onclick = () => {
@@ -285,6 +541,143 @@ function bindChat(root, info, slug, sessionToken, status) {
     toast('Chat pass downloaded');
   };
 }
+
+/* ------------------------------------------------------------ stream */
+
+function streamHtml(messages, info, typing, typingLabel) {
+  if (!messages.length && !typing) {
+    return `<div class="chat-empty"><span>${icon('message')}</span><p>Say hello to start the conversation.</p></div>`;
+  }
+  let html = '';
+  let lastDay = '';
+  let group = null;
+  const groups = [];
+  for (const message of messages) {
+    const day = dayKey(message.created_at);
+    const at = dateOf(message.created_at).getTime();
+    const canJoin = group
+      && group.role === message.role
+      && group.day === day
+      && at - group.lastAt < 4 * 60 * 1000;
+    if (canJoin) {
+      group.items.push(message);
+      group.lastAt = at;
+    } else {
+      group = { role: message.role, day, items: [message], lastAt: at };
+      groups.push(group);
+    }
+  }
+  for (const item of groups) {
+    if (item.day !== lastDay) {
+      html += `<div class="chat-day"><span>${esc(dayLabel(item.items[0].created_at))}</span></div>`;
+      lastDay = item.day;
+    }
+    html += groupHtml(item, info);
+  }
+  if (typing) {
+    html += `<div class="msg-group agent typing-group">
+      <span class="msg-avatar">${avatar(info.name)}</span>
+      <div class="msg-col">
+        <div class="bubble agent typing" aria-label="${esc(typingLabel)}"><i></i><i></i><i></i></div>
+        <div class="msg-meta"><span>${esc(typingLabel)}…</span></div>
+      </div>
+    </div>`;
+  }
+  return html;
+}
+
+function groupHtml(group, info) {
+  const last = group.items[group.items.length - 1];
+  return `<div class="msg-group ${group.role}">
+    ${group.role === 'agent' ? `<span class="msg-avatar">${avatar(info.name)}</span>` : ''}
+    <div class="msg-col">
+      ${group.items.map(bubbleHtml).join('')}
+      <div class="msg-meta">${metaHtml(last, group.role)}</div>
+    </div>
+  </div>`;
+}
+
+function bubbleHtml(message) {
+  const cls = [message.role];
+  if (message.image) cls.push('has-image');
+  if (message.pending) cls.push('is-pending');
+  if (message.failed) cls.push('is-failed');
+  if (message.image) {
+    return `<div class="bubble ${cls.join(' ')}">
+      <button class="bubble-photo" type="button" data-lightbox="${esc(message.image.url)}" aria-label="View photo">
+        <img src="${esc(message.image.url)}" alt="Photo attachment" loading="lazy">
+      </button>
+      ${message.text ? `<p class="bubble-caption">${esc(message.text)}</p>` : ''}
+    </div>`;
+  }
+  return `<div class="bubble ${cls.join(' ')}">${esc(message.text)}</div>`;
+}
+
+function metaHtml(message, role) {
+  if (message.pending) {
+    return `<span class="msg-pending">${icon('clock')} ${message.image ? 'Sending photo' : 'Sending'}…</span>`;
+  }
+  if (message.failed) {
+    return `<span class="msg-failed">${icon('alert')} Not delivered</span>
+      <button class="msg-retry" type="button" data-retry="${esc(message.tempId || '')}">Retry</button>`;
+  }
+  const sources = role === 'agent' && message.sources?.length
+    ? `<span class="msg-source" title="${esc(message.sources.map((s) => s.title).join(', '))}">${icon('file')} ${esc(sourceLabel(message.sources))}</span>`
+    : '';
+  return `${sources}<span class="msg-time">${clock(message.created_at)}</span>`;
+}
+
+function sourceLabel(sources) {
+  const names = sources.map((s) => s.title).filter(Boolean);
+  if (!names.length) return 'Saved business info';
+  return names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
+}
+
+/* ------------------------------------------------------------ helpers */
+
+function newId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return `c-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function uploadImage(file, sessionToken) {
+  let res;
+  try {
+    res = await fetch('/api/public/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Session-Token': sessionToken },
+      body: file,
+    });
+  } catch {
+    throw new Error("Can't reach the server — check your connection");
+  }
+  let data = {};
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) throw new Error(data.detail || 'Photo could not be uploaded');
+  return data.upload;
+}
+
+function openLightbox(url) {
+  const { el, close } = mountOverlay({
+    className: 'overlay lightbox-overlay',
+    html: `<div class="lightbox" role="dialog" aria-modal="true" aria-label="Photo attachment">
+      <button class="lightbox-close" type="button" aria-label="Close photo">${icon('x')}</button>
+      <img src="${esc(url)}" alt="Photo attachment">
+    </div>`,
+  });
+  el.querySelector('.lightbox-close').onclick = close;
+  el.querySelector('.lightbox').addEventListener('click', (e) => {
+    if (e.target.classList.contains('lightbox')) close();
+  });
+}
+
+/* ------------------------------------------------------------ pass */
 
 function downloadPass(info, slug, sessionToken) {
   const target = `${location.origin}/c/${slug}?t=${encodeURIComponent(sessionToken)}`;
@@ -330,8 +723,10 @@ function downloadPass(info, slug, sessionToken) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+/* ------------------------------------------------------------ dead ends */
+
 function inactivePage(info) {
-  return `<div class="public-shell">
+  return `<div class="public-shell" style="${brandVars(info.brand_color)}">
     <header class="public-topbar">
       <span class="brand brand-small">${logoMark()}<span class="brand-copy"><span class="brand-name">Darius</span></span></span>
       <span class="chip ghost">${icon('clock')} Not live</span>

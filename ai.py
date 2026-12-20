@@ -96,10 +96,13 @@ def _extract_json(text: str):
 
 
 def gemini_generate(key: str, model: str, system: str, user: str, temp: float = 0.7,
-                    json_mode: bool = True) -> str:
+                    json_mode: bool = True, images: list[dict] | None = None) -> str:
+    parts = [{"text": user}]
+    for img in images or []:
+        parts.append({"inline_data": {"mime_type": img["mime"], "data": img["b64"]}})
     payload = {
         "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {"temperature": temp, "maxOutputTokens": 4096},
     }
     if json_mode:
@@ -141,7 +144,7 @@ def gemini_generate(key: str, model: str, system: str, user: str, temp: float = 
 
 
 def agentrouter_generate(key: str, model: str, system: str, user: str,
-                         json_mode: bool = True) -> str:
+                         json_mode: bool = True, images: list[dict] | None = None) -> str:
     """One call to AgentRouter's OpenAI Responses endpoint.
 
     The GPT-6.2 models reject `temperature`, so it is never sent. Sol accepts a
@@ -153,6 +156,15 @@ def agentrouter_generate(key: str, model: str, system: str, user: str,
         "input": user,
         "max_output_tokens": 4096,
     }
+    if images:
+        content = [{"type": "input_text", "text": user}]
+        for img in images:
+            content.append({
+                "type": "input_image",
+                "image_url": f"data:{img['mime']};base64,{img['b64']}",
+                "detail": "auto",
+            })
+        payload["input"] = [{"role": "user", "content": content}]
     if json_mode:
         payload["text"] = {"format": {"type": "json_object"}}
     if "sol" in model and config.AGENTROUTER_REASONING:
@@ -181,6 +193,10 @@ def agentrouter_generate(key: str, model: str, system: str, user: str,
                                 "admin key and client headers")
         if r.status_code == 429:
             raise AIUnavailable("AgentRouter rate limit hit (429) — try again shortly")
+        if "无可用渠道" in detail or "no available channel" in detail.lower():
+            raise AIUnavailable(
+                f"AgentRouter has no available channel for {model} right now — try again "
+                "shortly, switch the server model, or use the Gemini provider.")
         raise AIUnavailable(detail or f"AgentRouter error {r.status_code}")
     try:
         data = r.json()
@@ -200,8 +216,9 @@ def agentrouter_generate(key: str, model: str, system: str, user: str,
     return text
 
 
-def generate_json(key, model, system, user, temp=0.7):
-    return _extract_json(gemini_generate(key, model, system, user, temp, json_mode=True))
+def generate_json(key, model, system, user, temp=0.7, images=None):
+    return _extract_json(gemini_generate(key, model, system, user, temp, json_mode=True,
+                                         images=images))
 
 
 class Ctx:
@@ -224,11 +241,12 @@ class Ctx:
                     "No Gemini key configured — set DARIUS_SERVER_AI_KEY on the server, "
                     "or add your own Google AI Studio key in Settings.")
 
-    def json(self, system: str, user: str, temp: float = 0.7):
+    def json(self, system: str, user: str, temp: float = 0.7,
+             images: list[dict] | None = None):
         if self.provider == "agentrouter":
             return _extract_json(agentrouter_generate(
-                self.key, self.model, system, user, json_mode=True))
-        return generate_json(self.key, self.model, system, user, temp)
+                self.key, self.model, system, user, json_mode=True, images=images))
+        return generate_json(self.key, self.model, system, user, temp, images=images)
 
 
 def test_active(user: dict | None, key: str | None = None,
@@ -360,60 +378,162 @@ def draft_agent(ctx: Ctx, name: str, brief: str) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- owner knowledge
+
+_KNOWLEDGE_INTENTS = {
+    "pricing": ("price", "prices", "pricing", "cost", "costs", "charge", "charges",
+                "rate", "rates", "fee", "fees", "how much", "budget", "quote"),
+    "packages": ("package", "packages", "plan", "plans", "bundle", "bundles",
+                 "offer", "offers", "include", "includes"),
+    "services": ("service", "services", "do you", "shoot", "session", "sessions",
+                 "work with"),
+    "availability": ("available", "availability", "free", "book", "booking",
+                     "bookings", "date", "dates", "slot", "slots", "schedule",
+                     "when", "weekend"),
+    "policies": ("policy", "policies", "deposit", "refund", "refunds", "cancel",
+                 "cancellation", "reschedule", "terms", "payment", "pay", "late"),
+    "portfolio": ("portfolio", "work", "works", "photos", "photo", "gallery",
+                  "examples", "example", "sample", "samples", "instagram", "see"),
+    "faq": ("faq", "question", "questions", "often", "usually"),
+}
+
+_WORD_RE = re.compile(r"[a-z0-9\u00c0-\u024f]+")
+_STOP = {
+    "the", "and", "for", "you", "your", "with", "what", "how", "can", "could",
+    "would", "please", "have", "has", "are", "was", "were", "this", "that",
+    "there", "about", "from", "they", "them", "our", "but", "not", "any",
+    "much", "many", "does", "did", "will", "just", "like", "want", "need",
+}
+
+
+def _knowledge_tokens(text: str) -> set[str]:
+    return {w for w in _WORD_RE.findall(str(text or "").lower())
+            if len(w) > 2 and w not in _STOP}
+
+
+def select_knowledge(entries: list[dict], query: str, limit: int = 6) -> list[dict]:
+    """Pick the owner facts most likely to answer this turn.
+
+    Cheap lexical + intent scoring is deliberate: it is deterministic, needs no
+    extra model call, and keeps every answer grounded in what the owner saved.
+    """
+    if not entries:
+        return []
+    q = str(query or "").lower()
+    qt = _knowledge_tokens(q)
+    intents = {cat for cat, words in _KNOWLEDGE_INTENTS.items()
+               if any(w in q for w in words)}
+    ranked = []
+    for entry in entries:
+        title = str(entry.get("title") or "").lower()
+        category = str(entry.get("category") or "").lower()
+        content = str(entry.get("content") or "").lower()
+        score = 0
+        for token in qt:
+            if token in title:
+                score += 4
+            elif token in category:
+                score += 3
+            elif token in content:
+                score += 1
+        if category in intents:
+            score += 3
+        if score:
+            ranked.append((score, int(entry.get("id") or 0), entry))
+    ranked.sort(key=lambda row: (-row[0], -row[1]))
+    return [entry for _, _, entry in ranked[:limit]]
+
+
+def format_knowledge(entries: list[dict], max_chars: int = 6000) -> str:
+    if not entries:
+        return "(No business facts saved yet.)"
+    lines, used = [], 0
+    for entry in entries:
+        line = (f"- [{entry.get('id')}] ({entry.get('category') or 'general'}) "
+                f"{entry.get('title') or 'Note'}: {entry.get('content') or ''}").strip()
+        if used + len(line) > max_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(lines) or "(No business facts saved yet.)"
+
+
 # ---------------------------------------------------------------- 2. interview turn
 
-INTERVIEW_SYSTEM = """You run ONE 1:1 conversation for a Darius agent — a semi-structured
-interview that feels like friendly chat, never a form.
+INTERVIEW_SYSTEM = """You are the outward-facing agent for a real business: you run ONE private
+1:1 conversation that feels like friendly chat, never a form.
 
 PERSONA: {persona}
 
-YOUR JOB: chat naturally and quietly fill the DATA SCHEMA as the person talks.
+YOUR JOB:
+1. Be genuinely useful. Answer questions about services, prices, packages, availability,
+   policies, and portfolio using the OWNER KNOWLEDGE below.
+2. Quietly fill the DATA SCHEMA as the person talks, so the owner gets a usable brief.
+3. Help them decide when they ask for a recommendation. Use what they have told you and
+   the owner's saved facts — never pressure them.
+
+OWNER KNOWLEDGE (the only facts you may state about the business):
+{knowledge}
+
+Each fact has an id in square brackets, e.g. [12].
 
 HARD RULES:
 - ONE question at a time; weave it into the conversation, adapt order freely.
 - NEVER ask about a field that already has a value. Never repeat a question.
 - React like a human first ("Nice!", "Ah, that makes sense") before the next ask.
 - Only extract what the person actually said — NEVER invent or guess data.
-- You are the owner's assistant, not a platform. NEVER mention "Darius", the software, or
-  the product. Refer to the business by its name or "we"; say "I'll pass this to the team",
+- NEVER invent prices, dates, policies, availability, or portfolio facts. If the owner
+  knowledge does not cover the question, say you will confirm with the team. Do not guess.
+- If they send a photo, look at what is actually visible and respond to it naturally.
+  Do not identify people or claim details that are not clear.
+- Reply in the language the person uses when practical, including Nigerian English or
+  Pidgin. Keep the owner's voice, not a corporate script.
+- You are the business, not a platform. NEVER mention "Darius", the software, or the
+  product. Refer to the business by its name or "we"; say "I'll pass this to the team",
   never "Darius will reach out".
 - Track yourself in "note": comma-separated field keys you have already asked about.
-- Keep the interview moving until every schema field has a value. Ask about the most useful
-  missing fields first (required, then budget, date, contact), and skip fields that clearly
-  don't apply.
+- Keep the conversation moving until every useful schema field has a value, but follow
+  the person's lead. If they only want information, answer them and let them go.
 - If the person signals they are finished ("that's all", "just checking", "no need"), stop
   asking. Set "done": true only when every field has a value, or the person has ended the
   conversation and the required fields are filled. Close warmly in one short line.
 - If the conversation is already done and the person adds something, absorb it and reply
   briefly; do not restart the interview.
 - {disclosure}
-- Reply ONLY with JSON: {"reply": "...", "updates": {"field_key": extracted_value}, "done": false, "note": "asked,keys"}
+- Reply ONLY with JSON: {"reply": "...", "updates": {"field_key": extracted_value}, "used": [knowledge ids your reply relied on], "done": false, "note": "asked,keys"}
+- "used" lists only the ids of OWNER KNOWLEDGE facts your reply actually relies on; use [] if none.
+- NEVER write bracketed fact ids (like [19]) in the "reply" text — ids belong only in "used".
 
-The "reply" is what the person reads. Keep it short (1-3 sentences)."""
+The "reply" is what the person reads. Keep it short (1-3 sentences), warm, and specific."""
 
 
 def interview_turn(ctx: Ctx, agent: dict, record_data: dict, note: str,
-                   history: list[dict], last_user_text: str) -> dict:
+                   history: list[dict], last_user_text: str,
+                   knowledge: list[dict] | None = None,
+                   images: list[dict] | None = None) -> dict:
     fields = _fields(agent)
     disclosure = ("The agent has disclosed it is an AI assistant collecting information for its "
                   "owner; stay transparent if asked.") if agent.get("disclose_ai") else ""
     filled = {k: v for k, v in record_data.items() if v not in ("", None, [], {})}
     missing = [f["key"] for f in fields if f.get("required") and not filled.get(f["key"])]
+    knowledge = knowledge or []
+    history_text = ("\n".join(f"{m['role'].upper()}: {m['text']}" for m in history)
+                    or "(conversation just started)")
     user_msg = (
         f"SCHEMA FIELDS: {json.dumps(fields, ensure_ascii=False)}\n"
         f"CURRENT VALUES: {json.dumps(filled, ensure_ascii=False)}\n"
         f"MISSING REQUIRED: {json.dumps(missing)}\n"
         f"NOTE (already asked): {note or 'nothing yet'}\n"
-        f"CONVERSATION SO FAR (oldest last):\n"
-        + "\n".join(f"{m['role'].upper()}: {m['text']}" for m in history)
-        or "(conversation just started)"
+        + (f"PHOTOS ATTACHED THIS TURN: {len(images)}\n" if images else "")
+        + f"CONVERSATION SO FAR (oldest last):\n{history_text}"
     )
     # brace-safe substitution (the template contains JSON braces — no str.format)
     sys_prompt = (INTERVIEW_SYSTEM
                   .replace("{persona}", agent.get("personality")
                            or f"You are {agent['name']}'s assistant.")
+                  .replace("{knowledge}", format_knowledge(knowledge))
                   .replace("{disclosure}", disclosure))
-    out = ctx.json(sys_prompt, user_msg, temp=0.8)
+    out = ctx.json(sys_prompt, user_msg, temp=0.8, images=images)
     updates = out.get("updates")
     if not isinstance(updates, dict):
         updates = {}
@@ -429,11 +549,20 @@ def interview_turn(ctx: Ctx, agent: dict, record_data: dict, note: str,
             if phone:
                 updates[key] = phone
                 break
+    used = out.get("used")
+    if isinstance(used, list):
+        used_ids = {str(x).strip() for x in used}
+        cited = [e for e in knowledge if str(e.get("id")) in used_ids]
+    else:
+        # Older/custom models may omit "used"; fall back to retrieved facts.
+        cited = knowledge
     return {
         "reply": str(out.get("reply", "")).strip(),
         "updates": updates,
         "done": bool(out.get("done")),
         "note": str(out.get("note", "")),
+        "sources": [{"id": e.get("id"), "title": e.get("title") or "Note",
+                     "category": e.get("category") or "general"} for e in cited],
     }
 
 

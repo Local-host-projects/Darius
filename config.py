@@ -59,3 +59,6 @@ AGENTROUTER_REASONING = os.environ.get(
 # SQLite file. On Railway, attach a volume (e.g. mounted at /data) and set
 # DARIUS_DB=/data/darius.db — otherwise data resets on every redeploy.
 DB_PATH = os.environ.get("DARIUS_DB", os.path.join(BASE_DIR, "darius.db"))
+# Chat image uploads live next to the database (so they share a mounted volume).
+UPLOAD_DIR = os.environ.get(
+    "DARIUS_UPLOADS", os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "uploads"))

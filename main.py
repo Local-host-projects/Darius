@@ -1,4 +1,5 @@
 """Darius — monolithic FastAPI app: API + SPA + PWA in one process."""
+import base64
 import re
 import secrets
 from datetime import datetime
@@ -16,11 +17,14 @@ import db
 
 app = FastAPI(title="Darius", docs_url="/docs")
 STATIC_DIR = Path(__file__).parent / "static"
+UPLOAD_DIR = Path(config.UPLOAD_DIR)
+MAX_UPLOAD = 6 * 1024 * 1024
 
 
 @app.on_event("startup")
 def _startup():
     db.init_db()
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def fail(status: int, msg: str):
@@ -148,6 +152,8 @@ def _agent_dict(a: dict) -> dict:
         "id": a["id"], "name": a["name"], "slug": a["slug"], "brief": a["brief"],
         "personality": a["personality"], "opening_message": a["opening_message"],
         "payment_link": a.get("payment_link", ""),
+        "brand_color": a.get("brand_color") or "#F7C948",
+        "brand_tagline": a.get("brand_tagline", ""),
         "disclose_ai": bool(a["disclose_ai"]), "status": a["status"],
         "schema": db.jload(a["schema_json"], {"fields": []}),
         "logic": db.jload(a["logic_json"], {"computed": []}),
@@ -265,6 +271,15 @@ def update_agent(agent_id: int, body: dict = Body(...), user: dict = Depends(aut
             fail(400, "Payment link must start with http:// or https://")
         sets.append("payment_link=?")
         vals.append(link)
+    if "brand_color" in body:
+        color = str(body["brand_color"]).strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            fail(400, "Brand colour must be a 6-digit hex value")
+        sets.append("brand_color=?")
+        vals.append(color.upper())
+    if "brand_tagline" in body:
+        sets.append("brand_tagline=?")
+        vals.append(str(body["brand_tagline"])[:120])
     if "disclose_ai" in body:
         sets.append("disclose_ai=?")
         vals.append(1 if body["disclose_ai"] else 0)
@@ -290,13 +305,93 @@ def update_agent(agent_id: int, body: dict = Body(...), user: dict = Depends(aut
 def delete_agent(agent_id: int, user: dict = Depends(auth.require_user)):
     _own_agent(agent_id, user)
     convs = [r["id"] for r in db.q("SELECT id FROM conversations WHERE agent_id=?", (agent_id,))]
+    uploads = db.q("""SELECT u.id, u.filename FROM uploads u
+                      JOIN conversations c ON c.id = u.conversation_id
+                      WHERE c.agent_id=?""", (agent_id,))
     with db.tx() as conn:
         for cid in convs:
             conn.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
+        for u in uploads:
+            conn.execute("DELETE FROM uploads WHERE id=?", (u["id"],))
         conn.execute("DELETE FROM records WHERE agent_id=?", (agent_id,))
         conn.execute("DELETE FROM conversations WHERE agent_id=?", (agent_id,))
         conn.execute("DELETE FROM broadcasts WHERE agent_id=?", (agent_id,))
+        conn.execute("DELETE FROM knowledge WHERE agent_id=?", (agent_id,))
         conn.execute("DELETE FROM agents WHERE id=?", (agent_id,))
+    for u in uploads:
+        try:
+            (UPLOAD_DIR / u["filename"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"ok": True}
+
+
+# ================================================================ owner knowledge
+
+KNOWLEDGE_CATEGORIES = ("pricing", "packages", "services", "availability",
+                        "policies", "portfolio", "faq", "general")
+
+
+def _knowledge_dict(k: dict) -> dict:
+    return {"id": k["id"], "category": k["category"], "title": k["title"],
+            "content": k["content"], "created_at": k["created_at"],
+            "updated_at": k["updated_at"]}
+
+
+def _knowledge_payload(body: dict, existing: dict | None = None) -> dict:
+    title = str(body.get("title", existing["title"] if existing else "")).strip()[:120]
+    content = str(body.get("content", existing["content"] if existing else "")).strip()[:6000]
+    category = str(body.get("category", existing["category"] if existing else "general")).strip().lower()
+    if category not in KNOWLEDGE_CATEGORIES:
+        category = "general"
+    if not title:
+        fail(400, "Give this fact a short title")
+    if not content:
+        fail(400, "Add the details the agent should know")
+    return {"title": title, "content": content, "category": category}
+
+
+@app.get("/api/agents/{agent_id}/knowledge")
+def list_knowledge(agent_id: int, user: dict = Depends(auth.require_user)):
+    _own_agent(agent_id, user)
+    rows = db.q("SELECT * FROM knowledge WHERE agent_id=? ORDER BY category, id", (agent_id,))
+    return {"entries": [_knowledge_dict(k) for k in rows],
+            "categories": list(KNOWLEDGE_CATEGORIES)}
+
+
+@app.post("/api/agents/{agent_id}/knowledge")
+def add_knowledge(agent_id: int, body: dict = Body(...),
+                  user: dict = Depends(auth.require_user)):
+    _own_agent(agent_id, user)
+    clean = _knowledge_payload(body)
+    kid = db.ex("""INSERT INTO knowledge(agent_id, category, title, content)
+                   VALUES(?,?,?,?)""",
+                (agent_id, clean["category"], clean["title"], clean["content"]))
+    return {"entry": _knowledge_dict(db.one("SELECT * FROM knowledge WHERE id=?", (kid,)))}
+
+
+@app.put("/api/knowledge/{knowledge_id}")
+def update_knowledge(knowledge_id: int, body: dict = Body(...),
+                     user: dict = Depends(auth.require_user)):
+    k = db.one("""SELECT k.* FROM knowledge k JOIN agents a ON a.id=k.agent_id
+                  WHERE k.id=? AND a.owner_id=?""", (knowledge_id, user["id"]))
+    if not k:
+        fail(404, "Fact not found")
+    clean = _knowledge_payload(body, k)
+    db.ex("""UPDATE knowledge SET category=?, title=?, content=?, updated_at=?
+             WHERE id=?""",
+          (clean["category"], clean["title"], clean["content"], now(), knowledge_id))
+    return {"entry": _knowledge_dict(db.one("SELECT * FROM knowledge WHERE id=?",
+                                            (knowledge_id,)))}
+
+
+@app.delete("/api/knowledge/{knowledge_id}")
+def delete_knowledge(knowledge_id: int, user: dict = Depends(auth.require_user)):
+    k = db.one("""SELECT k.id FROM knowledge k JOIN agents a ON a.id=k.agent_id
+                  WHERE k.id=? AND a.owner_id=?""", (knowledge_id, user["id"]))
+    if not k:
+        fail(404, "Fact not found")
+    db.ex("DELETE FROM knowledge WHERE id=?", (knowledge_id,))
     return {"ok": True}
 
 
@@ -416,14 +511,16 @@ def nl_query(agent_id: int, body: dict = Body(...), user: dict = Depends(auth.re
 def merged_stream(agent_id: int, user: dict = Depends(auth.require_user)):
     _own_agent(agent_id, user)
     rows = db.q(
-        """SELECT m.id, m.conversation_id, m.role, m.text, m.created_at, m.broadcast_id,
+        """SELECT m.id, m.conversation_id, m.role, m.text, m.kind, m.upload_id,
+                  m.meta_json, m.created_at, m.broadcast_id,
+                  u.token AS upload_token, u.mime AS upload_mime,
                   c.respondent_name, c.status AS conv_status
            FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           LEFT JOIN uploads u ON u.id = m.upload_id
            WHERE c.agent_id=? ORDER BY m.id DESC LIMIT 200""",
         (agent_id,),
     )
-    return {"messages": [{"id": r["id"], "conversation_id": r["conversation_id"],
-                          "role": r["role"], "text": r["text"], "created_at": r["created_at"],
+    return {"messages": [{**_msg_dict(r), "conversation_id": r["conversation_id"],
                           "broadcast_id": r["broadcast_id"],
                           "respondent_name": r["respondent_name"],
                           "conv_status": r["conv_status"]} for r in reversed(rows)]}
@@ -440,15 +537,13 @@ def _conv_of_agent(conv_id: int, user: dict):
 @app.get("/api/conversations/{conversation_id}")
 def conv_thread(conversation_id: int, user: dict = Depends(auth.require_user)):
     c = _conv_of_agent(conversation_id, user)
-    msgs = db.q("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
     rec = db.one("SELECT * FROM records WHERE conversation_id=?", (conversation_id,))
     return {"conversation": {"id": c["id"], "respondent_name": c["respondent_name"],
                              "respondent_contact": c["respondent_contact"],
                              "status": c["status"], "last_at": c["last_at"]},
             "record": {"id": rec["id"], "data": db.jload(rec["data_json"], {}),
                        "computed": db.jload(rec["computed_json"], {})} if rec else None,
-            "messages": [{"id": m["id"], "role": m["role"], "text": m["text"],
-                          "created_at": m["created_at"]} for m in msgs]}
+            "messages": _thread_messages(conversation_id)}
 
 
 @app.post("/api/conversations/{conversation_id}/reply")
@@ -570,6 +665,28 @@ def broadcasts(agent_id: int, user: dict = Depends(auth.require_user)):
 
 # ================================================================ public (respondent) side
 
+def _msg_dict(m: dict, public: bool = False) -> dict:
+    role = m.get("role") or "agent"
+    if public and role != "user":
+        role = "agent"
+    meta = db.jload(m.get("meta_json"), {})
+    out = {"id": m.get("id"), "role": role, "text": m.get("text") or "",
+           "created_at": m.get("created_at"), "kind": m.get("kind") or "text"}
+    if m.get("upload_token"):
+        out["image"] = {"url": f"/media/{m['upload_token']}",
+                        "mime": m.get("upload_mime") or ""}
+    if meta.get("sources"):
+        out["sources"] = meta["sources"]
+    return out
+
+
+def _thread_messages(conv_id: int, public: bool = False) -> list[dict]:
+    rows = db.q("""SELECT m.*, u.token AS upload_token, u.mime AS upload_mime
+                   FROM messages m LEFT JOIN uploads u ON u.id = m.upload_id
+                   WHERE m.conversation_id=? ORDER BY m.id""", (conv_id,))
+    return [_msg_dict(m, public=public) for m in rows]
+
+
 @app.get("/api/public/agents/{slug}")
 def public_agent(slug: str):
     a = db.one("SELECT * FROM agents WHERE slug=?", (slug,))
@@ -578,9 +695,75 @@ def public_agent(slug: str):
     owner = db.one("SELECT display_name FROM users WHERE id=?", (a["owner_id"],))
     return {"agent": {"name": a["name"], "slug": a["slug"],
                       "opening_message": a["opening_message"],
+                      "brand_color": a.get("brand_color") or "#F7C948",
+                      "brand_tagline": a.get("brand_tagline") or "",
                       "disclose_ai": bool(a["disclose_ai"]),
                       "owner": owner["display_name"] if owner else "",
                       "live": a["status"] == "live"}}
+
+
+def _message_row(message_id: int):
+    return db.one("""SELECT m.*, u.token AS upload_token, u.mime AS upload_mime
+                     FROM messages m LEFT JOIN uploads u ON u.id = m.upload_id
+                     WHERE m.id=?""", (message_id,))
+
+
+def _image_sniff(raw: bytes) -> tuple[str, str] | None:
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", "jpg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", "png"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    return None
+
+
+@app.post("/api/public/upload")
+async def public_upload(request: Request):
+    """Raw-body image upload — no multipart dependency.
+
+    The browser sends the file as the request body with its content type and
+    the private session token in X-Session-Token. Images are sniffed by magic
+    bytes, capped at 6 MB, and stored outside the static directory.
+    """
+    session_token = str(request.headers.get("X-Session-Token") or "").strip()
+    conv = db.one("SELECT * FROM conversations WHERE session_token=?", (session_token,))
+    if not conv:
+        fail(404, "Session not found — reload the page")
+    raw = await request.body()
+    if not raw:
+        fail(400, "That file is empty")
+    if len(raw) > MAX_UPLOAD:
+        fail(413, "Images need to be under 6 MB")
+    sniffed = _image_sniff(raw)
+    if not sniffed:
+        fail(400, "Send a JPEG, PNG, or WebP image")
+    mime, ext = sniffed
+    token = secrets.token_urlsafe(18)
+    filename = f"{token}.{ext}"
+    try:
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        (UPLOAD_DIR / filename).write_bytes(raw)
+    except OSError:
+        fail(500, "The image could not be saved — try again")
+    upload_id = db.ex("""INSERT INTO uploads(conversation_id, token, filename, mime, size)
+                         VALUES(?,?,?,?,?)""",
+                      (conv["id"], token, filename, mime, len(raw)))
+    return {"upload": {"id": upload_id, "url": f"/media/{token}",
+                       "mime": mime, "size": len(raw)}}
+
+
+@app.get("/media/{token}")
+def public_media(token: str):
+    upload = db.one("SELECT * FROM uploads WHERE token=?", (token,))
+    if not upload:
+        fail(404, "Image not found")
+    root = UPLOAD_DIR.resolve()
+    path = (root / upload["filename"]).resolve()
+    if path.parent != root or not path.is_file():
+        fail(404, "Image not found")
+    return FileResponse(path, media_type=upload["mime"],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @app.post("/api/public/agents/{slug}/join")
@@ -605,45 +788,95 @@ def public_join(slug: str, body: dict = Body(default={})):
         db.ex("INSERT INTO messages(conversation_id, role, text) VALUES(?,?,?)",
               (cid, "agent", opening))
         conv = db.one("SELECT * FROM conversations WHERE id=?", (cid,))
-    msgs = db.q("SELECT role, text, created_at FROM messages WHERE conversation_id=? ORDER BY id",
-                (conv["id"],))
     return {"session_token": conv["session_token"], "status": conv["status"],
             "respondent_name": conv["respondent_name"],
-            "messages": [{"role": ("user" if m["role"] == "user" else "agent"),
-                          "text": m["text"], "created_at": m["created_at"]} for m in msgs]}
+            "messages": _thread_messages(conv["id"], public=True)}
 
 
 @app.post("/api/public/message")
 def public_message(body: dict = Body(...)):
     session_token = str(body.get("session_token") or "").strip()
     text = str(body.get("text", "")).strip()[:4000]
+    client_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(body.get("client_id") or ""))[:64]
+    try:
+        upload_id = int(body.get("upload_id")) if body.get("upload_id") else None
+    except (TypeError, ValueError):
+        upload_id = None
     conv = db.one("SELECT * FROM conversations WHERE session_token=?", (session_token,))
     if not conv:
         fail(404, "Session not found — reload the page")
-    if not text:
+
+    # Idempotent retry: a flaky connection can resend the same client message
+    # without creating a duplicate turn.
+    if client_id:
+        prior = db.one("""SELECT * FROM messages WHERE conversation_id=? AND client_id=?
+                          AND role='user'""", (conv["id"], client_id))
+        if prior:
+            reply = db.one("""SELECT * FROM messages WHERE conversation_id=? AND id>?
+                              AND role='agent' ORDER BY id LIMIT 1""",
+                           (conv["id"], prior["id"]))
+            if not reply:
+                fail(409, "That message is already being handled — give it a moment")
+            return {"reply": reply["text"], "status": conv["status"],
+                    "respondent_name": conv["respondent_name"],
+                    "sources": db.jload(reply.get("meta_json"), {}).get("sources", []),
+                    "message": _msg_dict(_message_row(prior["id"]), public=True),
+                    "reply_message": _msg_dict(_message_row(reply["id"]), public=True)}
+
+    upload = None
+    if upload_id:
+        upload = db.one("SELECT * FROM uploads WHERE id=? AND conversation_id=?",
+                        (upload_id, conv["id"]))
+        if not upload:
+            fail(400, "That photo is no longer available — attach it again")
+    if not text and not upload:
         fail(400, "Message is empty")
+
     a = db.one("SELECT * FROM agents WHERE id=?", (conv["agent_id"],))
     owner = db.one("SELECT * FROM users WHERE id=?", (a["owner_id"],))
     rec = db.one("SELECT * FROM records WHERE conversation_id=?", (conv["id"],))
     data = db.jload(rec["data_json"], {}) if rec else {}
 
-    history = db.q("""SELECT role, text FROM messages WHERE conversation_id=?
+    history = db.q("""SELECT role, text, kind FROM messages WHERE conversation_id=?
                       ORDER BY id DESC LIMIT 30""", (conv["id"],))
-    history = [{"role": m["role"], "text": m["text"]} for m in reversed(history)]
-    history.append({"role": "user", "text": text})  # pending message included
+    history = [{"role": m["role"],
+                "text": m["text"] or ("[sent a photo]" if m["kind"] == "image" else "")}
+               for m in reversed(history)]
+    history.append({"role": "user",
+                    "text": text or "[sent a photo]"})  # pending message included
+
+    knowledge_entries = db.q("SELECT * FROM knowledge WHERE agent_id=? ORDER BY id",
+                             (a["id"],))
+    knowledge = ai.select_knowledge(knowledge_entries, text)
+
+    images = None
+    if upload:
+        try:
+            raw = (UPLOAD_DIR / upload["filename"]).read_bytes()
+        except OSError:
+            fail(400, "That photo is no longer available — attach it again")
+        images = [{"mime": upload["mime"],
+                   "b64": base64.b64encode(raw).decode("ascii")}]
 
     try:
         ctx = ai.Ctx(owner)
-        turn = ai.interview_turn(ctx, a, data, conv["summary"], history, text)
+        turn = ai.interview_turn(ctx, a, data, conv["summary"], history, text,
+                                 knowledge=knowledge, images=images)
     except ai.AIUnavailable as e:
         return JSONResponse(status_code=503, content={"detail": str(e),
                                                       "ai_unavailable": True})
 
     reply = turn.get("reply") or "…"
-    db.ex("INSERT INTO messages(conversation_id, role, text) VALUES(?,?,?)",
-          (conv["id"], "user", text))
-    db.ex("INSERT INTO messages(conversation_id, role, text) VALUES(?,?,?)",
-          (conv["id"], "agent", reply))
+    user_mid = db.ex("""INSERT INTO messages(conversation_id, role, text, kind, upload_id,
+                                              client_id, meta_json)
+                        VALUES(?,?,?,?,?,?,?)""",
+                     (conv["id"], "user", text, "image" if upload else "text",
+                      upload_id, client_id, "{}"))
+    sources = turn.get("sources") or []
+    reply_mid = db.ex("""INSERT INTO messages(conversation_id, role, text, meta_json)
+                         VALUES(?,?,?,?)""",
+                      (conv["id"], "agent", reply,
+                       db.jdump({"sources": sources}) if sources else "{}"))
 
     fields = {f["key"]: f for f in db.jload(a["schema_json"], {"fields": []}).get("fields", [])}
     updates = turn.get("updates") or {}
@@ -670,7 +903,10 @@ def public_message(body: dict = Body(...)):
     db.ex("""UPDATE conversations SET summary=?, respondent_name=?, respondent_contact=?,
              status=?, last_at=? WHERE id=?""",
           (str(turn.get("note", ""))[:500], rname, contact, status, now(), conv["id"]))
-    return {"reply": reply, "status": status, "respondent_name": rname}
+    return {"reply": reply, "status": status, "respondent_name": rname,
+            "sources": sources,
+            "message": _msg_dict(_message_row(user_mid), public=True),
+            "reply_message": _msg_dict(_message_row(reply_mid), public=True)}
 
 
 @app.get("/api/public/thread/{session_token}")
@@ -679,12 +915,9 @@ def public_thread(session_token: str):
     if not conv:
         fail(404, "Session not found")
     a = db.one("SELECT name, status FROM agents WHERE id=?", (conv["agent_id"],))
-    msgs = db.q("SELECT role, text, created_at FROM messages WHERE conversation_id=? ORDER BY id",
-                (conv["id"],))
     return {"status": conv["status"], "agent_name": a["name"] if a else "",
             "respondent_name": conv["respondent_name"],
-            "messages": [{"role": ("user" if m["role"] == "user" else "agent"),
-                          "text": m["text"], "created_at": m["created_at"]} for m in msgs]}
+            "messages": _thread_messages(conv["id"], public=True)}
 
 
 # ================================================================ SPA + PWA static serving

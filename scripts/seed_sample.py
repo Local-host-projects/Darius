@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import config  # noqa: E402
 import db  # noqa: E402
 
 SLUG = "sample-ada-studio"
@@ -57,6 +58,34 @@ LOGIC = {
                 "cold if the budget is below 100000 or they are just asking.",
     }]
 }
+TAGLINE = "Family, brand & wedding photography in Lagos"
+BRAND_COLOR = "#F2C14E"
+KNOWLEDGE = [
+    ("pricing", "Portrait session pricing",
+     "Portrait sessions start at ₦120,000 for a 45-minute studio session with one look and "
+     "8 retouched images. A 90-minute session with two looks and 15 retouched images is ₦180,000."),
+    ("packages", "Family and brand packages",
+     "Family package: ₦250,000 for up to 6 people, 60–90 minutes, on location in Lagos, with "
+     "20 retouched images. Brand or headshot half-day: ₦320,000, with up to 12 retouched "
+     "images per person."),
+    ("services", "What we shoot",
+     "Family portraits, personal branding and headshots, skincare and editorial brand shoots, "
+     "and intimate weddings. Travel within Lagos is included; shoots outside Lagos are quoted "
+     "per trip."),
+    ("availability", "Studio days and booking lead time",
+     "Studio shoots run Tuesday to Saturday, 9am to 6pm. Weekend slots are limited and usually "
+     "book two to three weeks ahead. A 50% deposit reserves a date."),
+    ("policies", "Deposit and rescheduling",
+     "A 50% deposit secures the date and the balance is due on the shoot day. Dates can be "
+     "moved once with at least 72 hours' notice. Deposits are non-refundable within 72 hours "
+     "of the shoot."),
+    ("faq", "Retouching and turnaround",
+     "Retouching is included, and extra edited images are ₦5,000 each. Raw files are not "
+     "released. Final images are delivered within 7–10 working days."),
+    ("portfolio", "Portfolio and recent work",
+     "Recent family, brand, and wedding work is in the Ada Studio lookbook. The team sends the "
+     "current PDF or portfolio link on request."),
+]
 
 ROWS = [
     {
@@ -156,23 +185,35 @@ def main() -> int:
             print(f"Public link: /c/{SLUG}")
             print("Pass --reset to rebuild it.")
             return 0
+        uploads = db.q("""SELECT u.id, u.filename FROM uploads u
+                          JOIN conversations c ON c.id = u.conversation_id
+                          WHERE c.agent_id=?""", (existing["id"],))
         with db.tx() as conn:
             convs = [r["id"] for r in db.q("SELECT id FROM conversations WHERE agent_id=?",
                                            (existing["id"],))]
             for conv_id in convs:
                 conn.execute("DELETE FROM messages WHERE conversation_id=?", (conv_id,))
+            for u in uploads:
+                conn.execute("DELETE FROM uploads WHERE id=?", (u["id"],))
             conn.execute("DELETE FROM records WHERE agent_id=?", (existing["id"],))
             conn.execute("DELETE FROM conversations WHERE agent_id=?", (existing["id"],))
             conn.execute("DELETE FROM broadcasts WHERE agent_id=?", (existing["id"],))
+            conn.execute("DELETE FROM knowledge WHERE agent_id=?", (existing["id"],))
             conn.execute("DELETE FROM agents WHERE id=?", (existing["id"],))
+        for u in uploads:
+            try:
+                (Path(config.UPLOAD_DIR) / u["filename"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         print(f"Removed previous sample agent {existing['id']}.")
 
     now = datetime.now(timezone.utc)
     with db.tx() as conn:
         agent_id = conn.execute(
             """INSERT INTO agents(owner_id, name, slug, brief, personality, opening_message,
-               payment_link, disclose_ai, status, schema_json, logic_json, created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+               payment_link, brand_color, brand_tagline, disclose_ai, status,
+               schema_json, logic_json, created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (owner["id"], NAME, SLUG,
              "Qualify photography enquiries for a Lagos studio: shoot type, date, location, "
              "people or looks, budget, and WhatsApp.",
@@ -180,10 +221,16 @@ def main() -> int:
              "photographer who has shot hundreds of family, brand, and wedding sessions. "
              "You are never pushy.",
              "Hi! I'm Ada Studio's assistant. What are you planning?",
-             args.payment_link.strip(), 1, "live",
+             args.payment_link.strip(), BRAND_COLOR, TAGLINE, 1, "live",
              json.dumps(SCHEMA, ensure_ascii=False), json.dumps(LOGIC, ensure_ascii=False),
              now.strftime("%Y-%m-%d %H:%M:%S")),
         ).lastrowid
+        for category, title, content in KNOWLEDGE:
+            conn.execute(
+                """INSERT INTO knowledge(agent_id, category, title, content)
+                   VALUES(?,?,?,?)""",
+                (agent_id, category, title, content),
+            )
 
         for index, row in enumerate(ROWS):
             stamp = (now - timedelta(minutes=11 * index)).strftime("%Y-%m-%d %H:%M:%S")
@@ -213,6 +260,7 @@ def main() -> int:
     print(f"Seeded sample agent {agent_id}: {NAME}")
     print(f"Owner: {owner['username']} (id {owner['id']})")
     print(f"Public link: /c/{SLUG}")
+    print(f"Owner knowledge: {len(KNOWLEDGE)} saved facts")
     print(f"Payment link: {'set' if args.payment_link.strip() else 'empty — paste one in Setup'}")
     return 0
 

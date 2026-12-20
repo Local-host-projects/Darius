@@ -27,7 +27,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F3. Autonomous interviewing
 - **What:** respondents open the link and get a 1:1 conversation. The agent asks one thing at a time, naturally, like a person doing a semi-structured interview — flexible with order, follows tangents, circles back.
 - **Why:** this is the outward "net". Quality of conversation = completion rate.
-- **How:** `POST /api/public/message` → one AI call returns strict JSON `{reply, updates, done, note}` — the reply plus any schema fields extracted so far. Required fields are the minimum for a usable lead, not the end: the interview closes only when the schema is covered or the person signals they are finished, so filling in a name does not end the conversation. Respondents resume their own thread via a session token in `localStorage`.
+- **How:** `POST /api/public/message` → one AI call returns strict JSON `{reply, updates, used, done, note}` — the reply, any schema fields extracted so far, and the owner-knowledge facts the reply relied on. Required fields are the minimum for a usable lead, not the end: the interview closes only when the schema is covered or the person signals they are finished, so filling in a name does not end the conversation. The agent answers business questions only from saved owner knowledge, replies in the person's language where practical, and can look at an attached photo. Respondents resume their own thread via a session token in `localStorage`.
 
 ### F4. Structuring / extraction (chat → database)
 - **What:** every respondent message gets parsed into schema-shaped values immediately; the result is a record — "a database full of information" built from thousands of casual chats.
@@ -78,9 +78,9 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 - **What:** no enterprise onboarding, no seat talk — signup with username/password, create an agent in one screen, share a link. The dating-filter, doctor, freelancer use cases are all first-class.
 - **How:** the whole UI is one-flow, zero-jargon; schema drafting by plain language, not form-builders.
 
-### F14. Programmable personalities
-- **What:** persona is editable free text — tone, vibe, persona quirks ("friendly Lagos photographer's assistant") — plus the opening line respondents see first.
-- **How:** `personality` + `opening_message` on the agent, injected as the interview system prompt.
+### F14. Programmable personalities & public brand
+- **What:** persona is editable free text — tone, vibe, persona quirks ("friendly Lagos photographer's assistant") — plus the opening line, a short tagline, and a brand colour respondents see first. The public chat stays Darius at the top; replies, user bubbles, and accents carry the owner's colour.
+- **How:** `personality`, `opening_message`, `brand_color` (validated 6-digit hex), and `brand_tagline` on the agent, injected into the interview prompt or public chat shell (`static/js/chat.js` derives soft/mid/deep tints and readable ink from the brand colour).
 
 ### F15. Transparency & consent (built-in guardrail)
 - **What:** every agent opens by disclosing it's an AI assistant collecting information for its owner, and what data is being gathered (toggleable per agent, default **on**).
@@ -103,7 +103,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ### F19. Vertical starter templates
 - **What:** the create-agent modal offers three one-click starting points — photographer, event planner, makeup artist — alongside a blank brief.
 - **Why:** the demo and the first-run experience should show the product's shape in seconds, not ask a new user to invent a schema brief. Each template encodes a real DM-led business and its natural questions.
-- **How:** `AGENT_TEMPLATES` in `static/js/app.js` fills the name and brief; the normal AI schema draft still runs, so the result stays editable. `docs/POSITIONING.md` holds the research and category framing behind the three verticals. For a pre-populated demo, `scripts/seed_sample.py` creates a clearly labelled “Sample — Ada Studio” agent with four records; its payment link is deliberately empty until the owner pastes theirs.
+- **How:** `AGENT_TEMPLATES` in `static/js/app.js` fills the name and brief; the normal AI schema draft still runs, so the result stays editable. `docs/POSITIONING.md` holds the research and category framing behind the three verticals. For a pre-populated demo, `scripts/seed_sample.py` creates a clearly labelled “Sample — Ada Studio” agent with four records, a brand colour/tagline, and seven saved owner-knowledge facts (pricing, packages, policies, turnaround, portfolio); its payment link is deliberately empty until the owner pastes theirs.
 
 ### F20. Flutterwave deposit link
 - **What:** each agent can carry a payment link (typically a Flutterwave page). The operator can send it into any 1:1 thread with one tap from a lead card, or paste it manually.
@@ -115,6 +115,21 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 - **Why:** the person running a DM-led business is usually on a phone between shoots; a horizontally scrolling spreadsheet is not a usable workspace.
 - **How:** `static/js/workspace.js` renders `.lead-cards` only on narrow viewports and hides the desktop `.table-wrap`; the same records data drives both views, so there is no second source of truth. Card fields are ranked (budget, date, contact, need) rather than dumped in schema order.
 
+### F22. Chat v2 — consumer-grade public conversation
+- **What:** the respondent chat behaves like a polished messenger rather than a toy form: grouped bubbles with day separators and timestamps, an animated typing state, optimistic sending with pending / failed / retry states, a jump-to-latest button, photo attachment with preview and lightbox, and source chips on agent replies. It is brand-customisable (F14) and works down to 375 px.
+- **Why:** the outward-facing agent is judged in the first ten seconds of the chat; trust and completion depend on it feeling like a real conversation with a real business.
+- **How:** `static/js/chat.js` + the chat v2 block in `static/css/styles.css`. Each send carries a `client_id`; `messages(conversation_id, client_id)` is uniquely indexed so a retry after a flaky connection returns the original turn instead of duplicating it. Reply metadata stores the used knowledge sources; `GET /api/public/thread` and workspace conversation views return image URLs and sources.
+
+### F23. Owner knowledge
+- **What:** the owner saves facts — pricing, packages, services, availability, policies, portfolio, FAQ — in Setup → Owner knowledge. The agent answers questions from those facts, cites them as source chips, and says it will confirm with the team when a question is not covered instead of inventing an answer.
+- **Why:** an outward-facing agent that guesses prices or policies is a liability; grounded answers are what make it useful beyond collecting a lead.
+- **How:** `knowledge(id, agent_id, category, title, content, created_at, updated_at)` with CRUD at `/api/agents/{id}/knowledge` and `/api/knowledge/{id}`. On each public message, `ai.select_knowledge` ranks saved facts with deterministic lexical + intent scoring (no extra model call), `ai.format_knowledge` injects the selected facts with ids, and the model returns `used` ids so only facts the reply relied on are stored in `messages.meta_json` as `sources`. With no matching facts the prompt forbids stating prices, dates, or policies.
+
+### F24. Photos in the conversation
+- **What:** respondents can attach a JPEG, PNG, or WebP image (with or without a caption). The agent looks at it and responds naturally; the photo appears in the public thread, the workspace Inbox, and the booth drawer, with a lightbox for full size.
+- **Why:** customers send screenshots, references, and inspiration; understanding them is part of conversing naturally.
+- **How:** the browser posts the raw file to `POST /api/public/upload` with the session token in `X-Session-Token` (no multipart dependency). The server sniffs magic bytes, caps the file at 6 MB, stores it outside `static/` under `config.UPLOAD_DIR` (next to the database so it shares a mounted volume), and serves it at an unguessable `/media/{token}`. `POST /api/public/message` accepts `upload_id`, passes the image bytes to the provider as an inline image part, and joins upload metadata into thread responses. Agent deletion removes the associated upload rows and files.
+
 ---
 
 ## Part 2 — Flows
@@ -123,7 +138,7 @@ Core primitive: **conversation as data acquisition**. Everything below hangs off
 ```
 landing (/) → signup → Dashboard (agent cards)
   → Create agent (name + brief) ──AI──▶ schema draft + persona + opening line
-  → Setup tab: edit fields · edit computed logic · set live · copy /c/{slug} link
+  → Setup tab: edit fields · edit computed logic · add owner knowledge · set brand colour/tagline · set live · copy /c/{slug} link
   → share link (bio / WhatsApp / DMs)
   → Records tab: table fills live · sticker chips for computed status
   → Query bar: "urgent leads with budget" → segment highlights (zoom-in)
@@ -149,24 +164,35 @@ open /c/{slug} → disclosure chip ("AI assistant for {owner}…")
 | # | Call | Trigger | Output (strict JSON) |
 |---|------|---------|----------------------|
 | 1 | schema draft | create agent / re-draft | fields + persona + opening |
-| 2 | interview turn | every respondent message | reply + field updates + done |
+| 2 | interview turn | every respondent message | reply + field updates + used knowledge ids + done |
 | 3 | rule evaluation | recompute (batched) | computed values per record |
 | 4 | NL query | query bar | matching ids + segment name |
 | 5 | refined sends | compose=refined (batched) | personalised text per recipient |
 | 6 | delegated replies | compose=delegate (batched) | drafted text per recipient |
 
+The interview turn is the only multimodal call: when the respondent attaches a photo, its bytes
+are sent alongside the text as an inline image part (Gemini `inline_data` / AgentRouter
+`input_image`). Knowledge retrieval is deterministic and runs before the call.
+
 ### Data model (SQLite, monolith)
 ```
 users(id, username, password_hash, display_name, gemini_key, model)
 tokens(token, user_id)
-agents(id, owner_id, name, slug, brief, personality, opening_message,
-       disclose_ai, status[draft|live|paused], schema_json, logic_json)
+agents(id, owner_id, name, slug, brief, personality, opening_message, payment_link,
+       brand_color, brand_tagline, disclose_ai, status[draft|live|paused],
+       schema_json, logic_json)
 conversations(id, agent_id, session_token, respondent_name, respondent_contact,
               status[active|complete|archived], summary, last_at)
-messages(id, conversation_id, role[agent|user|operator|system], text, broadcast_id)
+messages(id, conversation_id, role[agent|user|operator|system], text,
+         kind[text|image], upload_id, client_id, meta_json, broadcast_id)
+knowledge(id, agent_id, category, title, content, created_at, updated_at)
+uploads(id, conversation_id, token, filename, mime, size, created_at)
 records(id, agent_id, conversation_id, data_json, computed_json, computed_at)
 broadcasts(id, agent_id, text, mode[raw|refined|delegate], instruction,
            targets_json, sent_count)
 ```
+`messages.meta_json` holds `{"sources": [{"id", "title", "category"}]}` for agent replies;
+`client_id` is unique per conversation for idempotent retries. Uploaded files live under
+`config.UPLOAD_DIR` (default `uploads/` next to the database), not in `static/`.
 Record row = one conversation = one respondent. Operator messages are delivered into the
 respondent's 1:1 thread; the respondent never sees other respondents.

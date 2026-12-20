@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -159,18 +160,29 @@ def main():
     failed = 0
 
     for case in cases:
-        try:
-            passed, checks, _ = run_case(ctx, payload["verticals"], case, args.verbose)
-        except ai.AIUnavailable as e:
-            print(f"FAIL {case['id']}: {e}")
-            return 2
+        passed = checks = None
+        for attempt in range(4):
+            try:
+                passed, checks, _ = run_case(ctx, payload["verticals"], case, args.verbose)
+                break
+            except ai.AIUnavailable as e:
+                text = str(e).lower()
+                transient = any(tok in text for tok in
+                                ("429", "503", "rate limit", "busy", "timeout", "unreachable"))
+                if transient and attempt < 3:
+                    wait = 20 * (attempt + 1)
+                    print(f"  retry {case['id']} in {wait}s ({e})", flush=True)
+                    time.sleep(wait)
+                    continue
+                print(f"FAIL {case['id']}: {e}", flush=True)
+                return 2
         for key, ok in checks.items():
             seen[key] += 1
             totals[key] += 1 if ok else 0
         failed += 0 if passed else 1
         status = "PASS" if passed else "FAIL"
         marks = " ".join(f"{k}={'ok' if v else 'x'}" for k, v in checks.items())
-        print(f"{status} {case['id']:<32} {marks}")
+        print(f"{status} {case['id']:<32} {marks}", flush=True)
 
     print("\nExtraction accuracy")
     for key in totals:

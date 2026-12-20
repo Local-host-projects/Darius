@@ -7,7 +7,7 @@ const nav = (...a) => window.dariusNav(...a);
 
 const S = {
   agent: null, stats: null, tab: 'setup',
-  fields: [], computeds: [],
+  fields: [], computeds: [], knowledge: [],
   rows: [], segment: null, selected: new Set(),
   stream: [], streamFilter: '',
 };
@@ -18,11 +18,19 @@ const STATUS_META = {
   paused: { label: 'Paused', hint: 'Link is closed' },
 };
 
+const KNOW_CATEGORIES = ['pricing', 'packages', 'services', 'availability', 'policies', 'portfolio', 'faq', 'general'];
+const BRAND_SWATCHES = ['#F7C948', '#B9E3B4', '#AFCBF1', '#F3B6CF', '#E8574A', '#17161A'];
+const knowLabel = (value) => String(value || 'general').replace(/^\w/, (c) => c.toUpperCase());
+
 export async function workspaceView(root, agentId, me) {
-  const data = await api(`/api/agents/${agentId}`);
+  const [data, kdata] = await Promise.all([
+    api(`/api/agents/${agentId}`),
+    api(`/api/agents/${agentId}/knowledge`).catch(() => ({ entries: [] })),
+  ]);
   S.agent = data.agent; S.stats = data.stats;
   S.fields = JSON.parse(JSON.stringify(S.agent.schema.fields || []));
   S.computeds = JSON.parse(JSON.stringify(S.agent.logic.computed || []));
+  S.knowledge = kdata.entries || [];
   S.tab = 'setup'; S.segment = null; S.selected = new Set(); S.streamFilter = '';
 
   const pubLink = `${location.origin}/c/${S.agent.slug}`;
@@ -169,6 +177,39 @@ export async function workspaceView(root, agentId, me) {
 
         <section class="card">
           <div class="card-head">
+            <div><p class="eyebrow">Public brand</p><h2 class="display">How your chat looks</h2></div>
+            <span class="chip cream">${icon('sparkle')} Your colour</span>
+          </div>
+          <p class="card-lede">Your public chat carries your colour and line. Darius stays a quiet mark at the top.</p>
+          <div class="field">
+            <label for="pTagline">Short tagline <span class="label-note">optional · shown in the chat</span></label>
+            <input type="text" id="pTagline" maxlength="120" placeholder="Portrait and brand photography in Lagos" value="${esc(S.agent.brand_tagline || '')}">
+          </div>
+          <div class="field">
+            <label for="pBrandColor">Brand colour <span class="label-note">used for replies and accents</span></label>
+            <div class="brand-color-row">
+              <input type="color" id="pBrandColor" value="${esc(S.agent.brand_color || '#F7C948')}" aria-label="Pick brand colour">
+              <input type="text" id="pBrandHex" maxlength="7" value="${esc(S.agent.brand_color || '#F7C948')}" aria-label="Brand colour hex">
+            </div>
+            <div class="brand-swatches" id="brandSwatches">
+              ${BRAND_SWATCHES.map((c) => `<button type="button" class="brand-swatch ${String(S.agent.brand_color || '#F7C948').toUpperCase() === c ? 'active' : ''}" data-color="${c}" style="background:${c}" title="${c}" aria-label="Use ${c}"></button>`).join('')}
+            </div>
+          </div>
+          <button class="btn btn-small btn-primary" data-save>${icon('check')} Save brand</button>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div><p class="eyebrow">Owner knowledge</p><h2 class="display">What it knows</h2></div>
+            <span class="count-badge" id="knowCount">${S.knowledge.length}</span>
+          </div>
+          <p class="card-lede">Prices, packages, services, policies, availability, portfolio. The agent answers from these facts — and says when it doesn't know.</p>
+          <div id="knowList" class="know-list"></div>
+          <button class="btn btn-small btn-ghost" id="addKnow">${icon('plus')} Add a fact</button>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
             <div><p class="eyebrow">Schema</p><h2 class="display">What it listens for</h2></div>
             <span class="count-badge" id="fieldCount">${S.fields.length}</span>
           </div>
@@ -235,8 +276,11 @@ export async function workspaceView(root, agentId, me) {
 
     renderFieldList();
     renderLogicList();
+    renderKnowList();
+    bindBrandControls();
 
     document.querySelectorAll('[data-save]').forEach((b) => { b.onclick = () => saveAll(b); });
+    document.getElementById('addKnow').onclick = () => openKnowledgeEditor();
     document.getElementById('redraft').onclick = redraft;
     document.getElementById('addField').onclick = () => {
       S.fields.push({ key: '', label: '', type: 'text', description: '', required: false, options: [] });
@@ -259,14 +303,59 @@ export async function workspaceView(root, agentId, me) {
       nav('/dashboard');
     };
 
+    function bindBrandControls() {
+      const colorInput = document.getElementById('pBrandColor');
+      const hexInput = document.getElementById('pBrandHex');
+      const sync = () => {
+        const value = hexInput.value.trim().toUpperCase();
+        document.querySelectorAll('#brandSwatches [data-color]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.color.toUpperCase() === value);
+        });
+      };
+      colorInput.oninput = () => {
+        hexInput.value = colorInput.value.toUpperCase();
+        sync();
+      };
+      hexInput.oninput = () => {
+        const raw = hexInput.value.trim();
+        const value = raw.startsWith('#') ? raw : `#${raw}`;
+        if (/^#[0-9a-fA-F]{6}$/.test(value)) colorInput.value = value;
+        sync();
+      };
+      hexInput.onblur = () => {
+        if (/^#[0-9a-fA-F]{6}$/.test(hexInput.value.trim())) {
+          hexInput.value = hexInput.value.trim().toUpperCase();
+        } else {
+          hexInput.value = S.agent.brand_color || '#F7C948';
+          colorInput.value = hexInput.value;
+          toast('Use a 6-digit hex colour like #F7C948', false);
+        }
+        sync();
+      };
+      document.querySelectorAll('#brandSwatches [data-color]').forEach((b) => {
+        b.onclick = () => {
+          colorInput.value = b.dataset.color;
+          hexInput.value = b.dataset.color;
+          sync();
+        };
+      });
+    }
+
     async function saveAll(btn) {
       const original = btn.innerHTML;
+      const hex = val('#pBrandHex').toUpperCase();
+      if (!/^#[0-9A-F]{6}$/.test(hex)) {
+        toast('Brand colour must be a 6-digit hex value like #F7C948', false);
+        document.getElementById('pBrandHex')?.focus();
+        return;
+      }
       btn.disabled = true;
       btn.innerHTML = `${spinner('Saving changes')} Saving…`;
       try {
         const res = await api(`/api/agents/${S.agent.id}`, { method: 'PUT', body: {
           brief: val('#pBrief'), personality: val('#pPersona'), opening_message: val('#pOpening'),
           payment_link: val('#pPayLink'),
+          brand_color: hex, brand_tagline: val('#pTagline'),
           disclose_ai: document.getElementById('pDisclose').checked,
           schema: { fields: S.fields }, logic: { computed: S.computeds },
         } });
@@ -302,6 +391,114 @@ export async function workspaceView(root, agentId, me) {
     function val(sel) { return document.querySelector(sel).value.trim(); }
   }
 
+  function renderKnowList() {
+    const host = document.getElementById('knowList');
+    const count = document.getElementById('knowCount');
+    if (!host) return;
+    if (count) count.textContent = S.knowledge.length;
+    if (!S.knowledge.length) {
+      host.innerHTML = `<div class="mini-empty">${icon('file')}<p>No saved facts yet. Add your prices, packages, deposit policy, or a portfolio link so the agent can answer instead of guessing.</p></div>`;
+      return;
+    }
+    host.innerHTML = S.knowledge.map((k) => `
+      <div class="know-item">
+        <div class="know-copy">
+          <div class="know-meta"><span class="know-cat">${esc(knowLabel(k.category))}</span><b>${esc(k.title)}</b></div>
+          <p>${esc(k.content)}</p>
+        </div>
+        <div class="know-tools">
+          <button class="icon-btn" type="button" data-kedit="${k.id}" title="Edit fact" aria-label="Edit fact">${icon('edit')}</button>
+          <button class="icon-btn" type="button" data-kdel="${k.id}" title="Delete fact" aria-label="Delete fact">${icon('trash')}</button>
+        </div>
+      </div>`).join('');
+    host.querySelectorAll('[data-kedit]').forEach((b) => {
+      b.onclick = () => openKnowledgeEditor(S.knowledge.find((k) => k.id === +b.dataset.kedit));
+    });
+    host.querySelectorAll('[data-kdel]').forEach((b) => {
+      b.onclick = async () => {
+        const entry = S.knowledge.find((k) => k.id === +b.dataset.kdel);
+        if (!entry) return;
+        const ok = await confirmDialog({
+          title: 'Delete this fact?',
+          message: `“${entry.title}” will stop informing the agent.`,
+          confirmLabel: 'Delete fact',
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await api(`/api/knowledge/${entry.id}`, { method: 'DELETE' });
+          S.knowledge = S.knowledge.filter((k) => k.id !== entry.id);
+          renderKnowList();
+          toast('Fact deleted');
+        } catch (err) { toast(err.message, false); }
+      };
+    });
+  }
+
+  function openKnowledgeEditor(entry = null) {
+    const editing = Boolean(entry);
+    const { el, close } = mountOverlay({
+      html: `<div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="knowTitle">
+        <div class="modal-head">
+          <div><p class="eyebrow">${editing ? 'Edit fact' : 'Owner knowledge'}</p><h2 class="display" id="knowTitle">${editing ? 'Edit fact' : 'Add a fact'}</h2></div>
+          <button class="icon-btn" type="button" id="knowClose" aria-label="Close dialog">${icon('x')}</button>
+        </div>
+        <p class="modal-sub">Write it the way you would tell a new team member. The agent uses these facts when people ask — and says when something isn't covered.</p>
+        <div class="field">
+          <label for="knowCategory">Category</label>
+          <select id="knowCategory">
+            ${KNOW_CATEGORIES.map((c) => `<option value="${c}" ${(entry?.category || 'pricing') === c ? 'selected' : ''}>${esc(knowLabel(c))}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="knowTitleIn">Title</label>
+          <input type="text" id="knowTitleIn" maxlength="120" placeholder="e.g. Portrait session pricing" value="${esc(entry?.title || '')}">
+        </div>
+        <div class="field">
+          <label for="knowContent">Details the agent can use</label>
+          <textarea id="knowContent" rows="6" maxlength="6000" placeholder="e.g. Studio portraits start at ₦150,000 for 90 minutes and include five retouched images. Weekend slots are limited.">${esc(entry?.content || '')}</textarea>
+          <span class="field-hint">Include numbers, conditions, and links. The agent will not invent beyond what is saved here.</span>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" id="knowCancel">Cancel</button>
+          <button class="btn btn-primary" type="button" id="knowSave">${icon('check')} Save fact</button>
+        </div>
+      </div>`,
+    });
+    const titleEl = el.querySelector('#knowTitleIn');
+    const contentEl = el.querySelector('#knowContent');
+    const categoryEl = el.querySelector('#knowCategory');
+    const saveBtn = el.querySelector('#knowSave');
+    el.querySelector('#knowClose').onclick = close;
+    el.querySelector('#knowCancel').onclick = close;
+    const save = async () => {
+      const title = titleEl.value.trim();
+      const content = contentEl.value.trim();
+      if (!title) { toast('Give this fact a short title', false); titleEl.focus(); return; }
+      if (!content) { toast('Add the details the agent should know', false); contentEl.focus(); return; }
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = `${spinner('Saving fact')} Saving…`;
+      try {
+        const body = { category: categoryEl.value, title, content };
+        const res = editing
+          ? await api(`/api/knowledge/${entry.id}`, { method: 'PUT', body })
+          : await api(`/api/agents/${S.agent.id}/knowledge`, { method: 'POST', body });
+        if (editing) S.knowledge = S.knowledge.map((k) => (k.id === entry.id ? res.entry : k));
+        else S.knowledge.push(res.entry);
+        S.knowledge.sort((a, b) => a.category.localeCompare(b.category) || a.id - b.id);
+        renderKnowList();
+        close();
+        toast(editing ? 'Fact updated' : 'Fact added');
+      } catch (err) {
+        toast(err.message, false);
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = `${icon('check')} Save fact`;
+      }
+    };
+    saveBtn.onclick = save;
+    setTimeout(() => titleEl.focus(), 80);
+  }
+
   function renderFieldList() {
     const host = document.getElementById('fieldList');
     const count = document.getElementById('fieldCount');
@@ -323,10 +520,10 @@ export async function workspaceView(root, agentId, me) {
           </div>
         </div>
         <div class="field-editor-grid">
-          <div class="field"><label>Label</label><input type="text" data-k="label" placeholder="Budget" value="${esc(f.label)}"></div>
-          <div class="field"><label>Type</label><select data-k="type">${['text', 'number', 'date', 'select', 'multiselect', 'boolean'].map((t) => `<option value="${t}" ${f.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-          <div class="field span-2"><label>What to ask or listen for</label><input type="text" data-k="description" placeholder="Monthly budget in naira, including retainer" value="${esc(f.description)}"></div>
-          ${withOptions ? `<div class="field"><label>Options <span class="label-note">comma separated</span></label><input type="text" data-k="optionsStr" placeholder="hot, warm, cold" value="${esc((f.options || []).join(', '))}"></div>` : ''}
+          <div class="field"><label>Label</label><input type="text" data-k="label" aria-label="Field label" placeholder="Budget" value="${esc(f.label)}"></div>
+          <div class="field"><label>Type</label><select data-k="type" aria-label="Field type">${['text', 'number', 'date', 'select', 'multiselect', 'boolean'].map((t) => `<option value="${t}" ${f.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+          <div class="field span-2"><label>What to ask or listen for</label><input type="text" data-k="description" aria-label="What to ask or listen for" placeholder="Monthly budget in naira, including retainer" value="${esc(f.description)}"></div>
+          ${withOptions ? `<div class="field"><label>Options <span class="label-note">comma separated</span></label><input type="text" data-k="optionsStr" aria-label="Field options" placeholder="hot, warm, cold" value="${esc((f.options || []).join(', '))}"></div>` : ''}
           <label class="check"><input type="checkbox" data-k="required" ${f.required ? 'checked' : ''}> Required field</label>
         </div>
       </div>`;
@@ -701,18 +898,28 @@ export async function workspaceView(root, agentId, me) {
       host.innerHTML = `<div class="stream-list">${msgs.map((m) => {
         const cls = m.role === 'user' ? 'user' : m.role === 'operator' ? 'operator' : 'agent';
         const who = m.role === 'user' ? esc(m.respondent_name) : m.role === 'operator' ? 'You' : `${esc(S.agent.name)} (AI)`;
+        const photo = m.image
+          ? `<button class="stream-photo" type="button" data-photo="${esc(m.image.url)}" aria-label="View photo"><img src="${esc(m.image.url)}" alt="Photo attachment" loading="lazy"></button>`
+          : '';
+        const source = m.role === 'agent' && m.sources?.length
+          ? `<span class="stream-source" title="${esc(m.sources.map((s) => s.title).join(', '))}">${icon('file')} From ${esc(m.sources.map((s) => s.title).join(', '))}</span>`
+          : '';
         return `<article class="stream-item ${cls}">
           ${m.role === 'user' ? avatar(m.respondent_name) : `<span class="stream-icon">${icon(m.role === 'operator' ? 'send' : 'sparkle')}</span>`}
           <div class="stream-body">
             <div class="stream-meta">
               <button class="name-tag" data-open="${m.conversation_id}" title="Open conversation">${who}</button>
               <span>${fmtDate(m.created_at)}${m.broadcast_id ? ' · via broadcast' : ''}</span>
+              ${source}
             </div>
-            <div class="bubble ${cls}">${esc(m.text)}</div>
+            <div class="bubble ${cls}">${photo}${m.text ? `<span class="bubble-text">${esc(m.text)}</span>` : ''}</div>
           </div>
         </article>`;
       }).join('')}</div>`;
       host.querySelectorAll('[data-open]').forEach((t) => { t.onclick = () => openBooth(+t.dataset.open); });
+      host.querySelectorAll('[data-photo]').forEach((b) => {
+        b.onclick = () => openPhoto(b.dataset.photo);
+      });
     }
   }
 
@@ -892,7 +1099,13 @@ export async function workspaceView(root, agentId, me) {
             ${data.messages.map((m) => {
               const cls = m.role === 'user' ? 'user' : m.role === 'operator' ? 'operator' : 'agent';
               const who = m.role === 'user' ? 'Them' : m.role === 'operator' ? 'You' : `${S.agent.name} (AI)`;
-              return `<div class="bubble ${cls}"><span class="who">${esc(who)} · ${fmtDate(m.created_at)}</span>${esc(m.text)}</div>`;
+              const source = m.role === 'agent' && m.sources?.length
+                ? ` · from ${esc(m.sources.map((s) => s.title).join(', '))}`
+                : '';
+              const photo = m.image
+                ? `<button class="booth-photo" type="button" data-photo="${esc(m.image.url)}" aria-label="View photo"><img src="${esc(m.image.url)}" alt="Photo attachment" loading="lazy"></button>`
+                : '';
+              return `<div class="bubble ${cls}"><span class="who">${esc(who)} · ${fmtDate(m.created_at)}${source}</span>${photo}${m.text ? `<span class="bubble-text">${esc(m.text)}</span>` : ''}</div>`;
             }).join('')}
           </div>
         </div>
@@ -905,6 +1118,11 @@ export async function workspaceView(root, agentId, me) {
     el.querySelector('#closeBooth').onclick = close;
     const chat = el.querySelector('#boothChat');
     chat.scrollTop = 1e9;
+    chat.addEventListener('load', () => { chat.scrollTop = 1e9; }, true);
+    chat.addEventListener('click', (e) => {
+      const photo = e.target.closest('[data-photo]');
+      if (photo) openPhoto(photo.dataset.photo);
+    });
     const saveBtn = el.querySelector('#saveRec');
     if (saveBtn) saveBtn.onclick = async () => {
       const out = {};
@@ -926,7 +1144,7 @@ export async function workspaceView(root, agentId, me) {
       btn.disabled = true;
       try {
         await api(`/api/conversations/${convId}/reply`, { method: 'POST', body: { text } });
-        chat.insertAdjacentHTML('beforeend', `<div class="bubble operator"><span class="who">You · just now</span>${esc(text)}</div>`);
+        chat.insertAdjacentHTML('beforeend', `<div class="bubble operator"><span class="who">You · just now</span><span class="bubble-text">${esc(text)}</span></div>`);
         chat.scrollTop = 1e9;
         replyBox.value = '';
         toast('Message delivered');
@@ -941,4 +1159,18 @@ export async function workspaceView(root, agentId, me) {
   function inlineError(area, message) {
     return `<div class="card error-inline"><span class="error-mark">${icon('alert')}</span><div><h2 class="display small-display">Could not load ${esc(area)}</h2><p class="muted">${esc(message)}</p><button class="btn btn-small btn-primary" id="retryTab">${icon('refresh')} Try again</button></div></div>`;
   }
+}
+
+function openPhoto(url) {
+  const { el, close } = mountOverlay({
+    className: 'overlay lightbox-overlay',
+    html: `<div class="lightbox" role="dialog" aria-modal="true" aria-label="Photo attachment">
+      <button class="lightbox-close" type="button" aria-label="Close photo">${icon('x')}</button>
+      <img src="${esc(url)}" alt="Photo attachment">
+    </div>`,
+  });
+  el.querySelector('.lightbox-close').onclick = close;
+  el.querySelector('.lightbox').addEventListener('click', (e) => {
+    if (e.target.classList.contains('lightbox')) close();
+  });
 }

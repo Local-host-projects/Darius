@@ -54,10 +54,12 @@ For a dashboard that is alive before the first live interview:
 .\.venv\Scripts\python.exe scripts\seed_sample.py
 ```
 
-This creates **Sample — Ada Studio**, a live `/c/sample-ada-studio` link, and four labelled
-leads. The payment link is intentionally empty — paste your own Flutterwave page in Setup, or
-seed it directly with `--payment-link https://flutterwave.com/pay/...`. Rebuild with `--reset`;
-the script refuses to touch a non-sample agent that happens to use the same slug.
+This creates **Sample — Ada Studio**, a live `/c/sample-ada-studio` link, four labelled
+leads, a brand colour and tagline, and seven owner-knowledge facts (pricing, packages,
+services, availability, policies, turnaround, portfolio). The payment link is intentionally
+empty — paste your own Flutterwave page in Setup, or seed it directly with
+`--payment-link https://flutterwave.com/pay/...`. Rebuild with `--reset`; the script refuses
+to touch a non-sample agent that happens to use the same slug.
 
 ## AI — AgentRouter by default, Gemini optional
 
@@ -119,6 +121,8 @@ root, next to `requirements.txt`.
    - `DARIUS_AGENTROUTER_MODEL` — optional, defaults to `gpt-6.2-sol`
    - `DARIUS_SERVER_AI_KEY` — Google AI Studio key (required only for Gemini mode)
    - `DARIUS_DEFAULT_MODEL` — optional Gemini model, defaults to `gemini-3.5-flash`
+   - `DARIUS_UPLOADS` — optional upload folder; defaults to `uploads/` beside the database
+     (inside the `/data` volume when `DARIUS_DB=/data/darius.db`)
 3. **Attach a volume** (Railway → service → Volumes, mount path `/data`) and set
    `DARIUS_DB=/data/darius.db`. Without it, SQLite resets on every redeploy.
 4. Deploy. Generate a domain (Settings → Networking) — the PWA is served from the same origin.
@@ -139,6 +143,10 @@ geo-restricted, and the app surfaces Google's reason in the UI instead of guessi
 | Schema drafting from a plain-language brief | Setup → "re-draft with AI" / at creation |
 | Mandatory name capture (people, not guest numbers) | Schema (first required field) → Records + Inbox |
 | Semi-structured interviews (one question at a time, adaptive) | Public chat `/c/{slug}` |
+| Owner knowledge base — grounded answers with source chips | Setup → "Owner knowledge"; chips in public chat + Inbox/booth |
+| Brand colour + tagline on the public chat | Setup → "Public brand" |
+| Photos in chat — attach, vision reply, lightbox | Public chat composer; thumbnails in Inbox + booth |
+| Chat v2 — typing, retries, idempotent sends, jump-to-latest | `static/js/chat.js` + `styles.css` |
 | Downloadable chat pass (reopens the exact thread, any device) | Public chat → first-visit gate / "Save chat pass" |
 | Chat → structured records (live extraction) | Records tab |
 | Intelligent spreadsheet: computed qualitative columns | Setup (logic editor) + Records ("re-grade") |
@@ -199,8 +207,10 @@ whenever the operator sends something, so the loop closes both ways.
 - `POST /api/agents/{id}/query` — the semantic zoom
 - `GET /api/agents/{id}/stream` — merged inbox — `GET/POST /api/conversations/{id}[/reply|/status]`
 - `POST /api/agents/{id}/compose` — raw / refined / delegate — `GET /api/agents/{id}/broadcasts`
+- `GET/POST /api/agents/{id}/knowledge` — `PUT/DELETE /api/knowledge/{id}` — owner knowledge
 - Public: `GET /api/public/agents/{slug}` — `POST /api/public/agents/{slug}/join` —
-  `POST /api/public/message` — `GET /api/public/thread/{session_token}`
+  `POST /api/public/upload` — `POST /api/public/message` — `GET /api/public/thread/{session_token}`
+  — `GET /media/{token}` (uploaded images)
 
 Interactive docs at `/docs` (FastAPI auto).
 
@@ -215,6 +225,13 @@ Interactive docs at `/docs` (FastAPI auto).
   `+234 806 444 5566`; a deterministic fallback rescues a number the model misses.
 - The Flutterwave integration is a per-agent payment-link hand-off, not a native API integration.
   Nothing in the product claims otherwise.
+- Owner knowledge is retrieved deterministically (lexical + intent scoring in
+  `ai.select_knowledge`) — no embedding store or extra model call. Replies store only the facts
+  the model says it used in `messages.meta_json`; with no matching fact the prompt tells the
+  agent to promise a team follow-up instead of inventing prices or policies.
+- Chat images are capped at 6 MB, sniffed by magic bytes (JPEG/PNG/WebP), stored under
+  `DARIUS_UPLOADS` (default `uploads/` next to `darius.db`), and served from unguessable
+  `/media/{token}` URLs. No multipart dependency is required.
 - Query operates over up to 400 records per call; batch your thinking or add embeddings later.
 - Built as an entry for the **AI in Nigeria × Flutterwave AI Startup Challenge** — the
   freelancer/merchant use case (bio link → interview → qualified lead → Flutterwave payment link
